@@ -191,7 +191,8 @@ def _run_dsh(  # noqa: PLR0913
                 {"permission_mode": permission_mode},
             )
             result = session.run(
-                "Inspect the existing changes and session history, then finish only remaining parts of the original task. Do not repeat completed actions."
+                "Inspect the existing changes and session history, then finish only remaining "
+                "parts of the original task. Do not repeat completed actions."
             )
         else:
             result = harness.run(prompt, session_id=session_id)
@@ -366,7 +367,10 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
         report_event(
             step_id=str(step_uuid),
             event_type="dsh.failed",
-            message="Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
+            message=(
+                "Этап превысил лимит времени; workspace и DSH-сессия сохранены "
+                "для восстановления."
+            ),
             event_id=f"{task_id}:failed",
         )
         raise
