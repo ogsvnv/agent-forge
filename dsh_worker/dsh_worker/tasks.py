@@ -24,9 +24,7 @@ SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "360
 if SOFT_TIME_LIMIT_SECONDS <= 0:
     raise RuntimeError("DSH_TASK_SOFT_TIME_LIMIT_SECONDS must be positive")
 HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
-SUPPORTED_DSH_PERMISSION_MODES = frozenset(
-    {"read-only", "workspace-write", "danger-full-access"}
-)
+SUPPORTED_DSH_PERMISSION_MODES = frozenset({"read-only", "workspace-write", "danger-full-access"})
 
 
 def _get_dsh_permission_mode() -> str:
@@ -34,9 +32,7 @@ def _get_dsh_permission_mode() -> str:
     permission_mode = os.getenv("DSH_PERMISSION_MODE", "danger-full-access").strip()
     if permission_mode not in SUPPORTED_DSH_PERMISSION_MODES:
         supported_modes = ", ".join(sorted(SUPPORTED_DSH_PERMISSION_MODES))
-        raise RuntimeError(
-            f"DSH_PERMISSION_MODE must be one of: {supported_modes}"
-        )
+        raise RuntimeError(f"DSH_PERMISSION_MODE must be one of: {supported_modes}")
     os.environ["DSH_PERMISSION_MODE"] = permission_mode
     return permission_mode
 
@@ -368,8 +364,7 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.failed",
             message=(
-                "Этап превысил лимит времени; workspace и DSH-сессия сохранены "
-                "для восстановления."
+                "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления."
             ),
             event_id=f"{task_id}:failed",
         )
