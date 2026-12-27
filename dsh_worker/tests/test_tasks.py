@@ -85,9 +85,7 @@ def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 0
-        assert tasks._commit_and_push(
-            repository, "agent-forge/workflow-1", step_uuid
-        ) == "abc123"
+        assert tasks._commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
 
     assert git.call_args_list[0].args == ("add", "--all")
     assert git.call_args_list[-1].args == (
@@ -110,9 +108,7 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 1
-        assert tasks._commit_and_push(
-            repository, "agent-forge/workflow-1", step_uuid
-        ) == "abc123"
+        assert tasks._commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
 
     commands = [call.args for call in git.call_args_list]
     assert ("commit", "-m", f"feat: implement workflow step {step_uuid}") in commands
