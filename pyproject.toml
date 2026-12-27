@@ -23,6 +23,9 @@ classifiers = [
 ]
 dependencies = []
 
+[project.scripts]
+agent-forge = "agent_forge.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/ogsvnv/agent-forge"
 Repository = "https://github.com/ogsvnv/agent-forge"
