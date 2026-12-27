@@ -41,7 +41,7 @@ def _git(*args: str, cwd: Path | None = None) -> str:
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def execute_workflow_step(
+def execute_workflow_step(  # noqa: PLR0913
     self: Any,
     *,
     step_id: str,
