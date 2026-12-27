@@ -15,58 +15,58 @@
 
 Клонируйте репозиторий и перейдите в каталог:
 
-\`\`\`bash
+```bash
 git clone https://github.com/ogsvnv/agent-forge.git
 cd agent-forge
-\`\`\`
+```
 
 Создайте локальный файл окружения:
 
-\`\`\`bash
+```bash
 cp .env.example .env
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
-\`\`\`
+```
 
-Скопируйте полученный секрет в \`DJANGO_SECRET_KEY\` в \`.env\`. Обязательно замените \`POSTGRES_PASSWORD\` на отдельный длинный пароль. Файл \`.env\` не должен попадать в Git.
+Скопируйте полученный секрет в `DJANGO_SECRET_KEY` в `.env`. Обязательно замените `POSTGRES_PASSWORD` на отдельный длинный пароль. Файл `.env` не должен попадать в Git.
 
-Для доступа через SSH-туннель оставьте \`APP_BIND_ADDRESS=127.0.0.1\`. На сервере добавьте реальный домен или IP в \`DJANGO_ALLOWED_HOSTS\`. Если используется внешний HTTPS reverse proxy, укажите origin в \`CSRF_TRUSTED_ORIGINS\` и включите:
+Для доступа через SSH-туннель оставьте `APP_BIND_ADDRESS=127.0.0.1`. На сервере добавьте реальный домен или IP в `DJANGO_ALLOWED_HOSTS`. Если используется внешний HTTPS reverse proxy, укажите origin в `CSRF_TRUSTED_ORIGINS` и включите:
 
-\`\`\`dotenv
+```dotenv
 DJANGO_SECURE_SSL_REDIRECT=True
 DJANGO_SECURE_COOKIES=True
-\`\`\`
+```
 
 Запустите сервисы:
 
-\`\`\`bash
+```bash
 docker compose up -d --build
 docker compose ps
 docker compose logs -f backend worker beat
-\`\`\`
+```
 
 Создайте администратора Django:
 
-\`\`\`bash
+```bash
 docker compose exec backend python manage.py createsuperuser
-\`\`\`
+```
 
 Проверьте API:
 
-\`\`\`bash
+```bash
 curl http://127.0.0.1:8080/api/v1/health/
-\`\`\`
+```
 
-Ожидаемый ответ содержит \`status: ok\` и компоненты \`database: true\`, \`redis: true\`. В браузере главная страница доступна по адресу \`http://127.0.0.1:8080\`, административная — \`/admin/\`.
+Ожидаемый ответ содержит `status: ok` и компоненты `database: true`, `redis: true`. В браузере главная страница доступна по адресу `http://127.0.0.1:8080`, административная — `/admin/`.
 
 ## Подключение с рабочей станции
 
 При стандартной привязке к localhost используйте SSH-туннель:
 
-\`\`\`bash
+```bash
 ssh -L 8080:127.0.0.1:8080 user@server
-\`\`\`
+```
 
-Затем откройте \`http://127.0.0.1:8080\` на рабочей станции.
+Затем откройте `http://127.0.0.1:8080` на рабочей станции.
 
 Не публикуйте порт 8080 в интернет без HTTPS, ограничения доступа и корректной конфигурации reverse proxy. Не выставляйте наружу порты PostgreSQL и Redis.
 
@@ -74,19 +74,19 @@ ssh -L 8080:127.0.0.1:8080 user@server
 
 После получения изменений в нужной ветке:
 
-\`\`\`bash
+```bash
 git pull
 docker compose up -d --build
 docker compose ps
-\`\`\`
+```
 
 Логи отдельного сервиса:
 
-\`\`\`bash
+```bash
 docker compose logs -f backend
 docker compose logs -f worker
 docker compose logs -f beat
-\`\`\`
+```
 
 ## Состав сервисов
 
