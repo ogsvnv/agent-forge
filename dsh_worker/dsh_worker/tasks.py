@@ -132,7 +132,7 @@ def _prepare_repository(
         _git("switch", "-c", branch_name, cwd=repository)
 
 
-def _run_dsh(
+def _run_dsh(  # noqa: PLR0913
     *,
     dsh_home: Path,
     repository: Path,
