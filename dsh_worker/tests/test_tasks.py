@@ -1,5 +1,6 @@
 import json
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -7,7 +8,9 @@ import pytest
 from dsh_worker.tasks import (
     _commit_and_push,
     _read_state,
+    _run_dsh,
     _write_state,
+    execute_workflow_step,
     validate_repository_url,
 )
 
@@ -101,3 +104,74 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
         "origin",
         "agent-forge/workflow-1",
     )
+
+def test_dsh_max_tokens_is_not_treated_as_success(tmp_path, monkeypatch):
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, prompt, session_id):
+            return SimpleNamespace(finish_reason="max-tokens", final_response="partial")
+
+    monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
+
+    with pytest.raises(RuntimeError, match="finish_reason=max-tokens"):
+        _run_dsh(
+            dsh_home=tmp_path / "dsh-home",
+            repository=tmp_path / "repository",
+            session_id="workflow-step-1",
+            prompt="Implement the task",
+            resume=False,
+            model=None,
+            provider=None,
+            base_url=None,
+            max_tokens=None,
+            reasoning_effort=None,
+        )
+
+
+def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
+    class FakeSession:
+        def run(self, prompt):
+            assert "Continue" in prompt
+            return SimpleNamespace(finish_reason="completed", final_response="done")
+
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def resume_session(self, session_id):
+            assert session_id == "workflow-step-1"
+            return FakeSession()
+
+    monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
+
+    assert _run_dsh(
+        dsh_home=tmp_path / "dsh-home",
+        repository=tmp_path / "repository",
+        session_id="workflow-step-1",
+        prompt="Original prompt",
+        resume=True,
+        model=None,
+        provider=None,
+        base_url=None,
+        max_tokens=None,
+        reasoning_effort=None,
+    ) == "done"
+
+
+def test_celery_task_has_graceful_and_hard_time_limits():
+    assert execute_workflow_step.soft_time_limit == 3600
+    assert execute_workflow_step.time_limit == 3660
