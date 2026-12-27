@@ -2,10 +2,9 @@
 
 from http import HTTPStatus
 
+from agents.models import AgentProfile
 from django.test import TestCase
 from django.urls import reverse
-
-from agents.models import AgentProfile
 from projects.models import Project, ProjectStage
 
 
