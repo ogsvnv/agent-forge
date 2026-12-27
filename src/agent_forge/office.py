@@ -1,8 +1,9 @@
 """Serve the Agent Forge office dashboard with the Python standard library."""
 
 import argparse
-from contextlib import suppress
 import json
+from contextlib import suppress
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -17,18 +18,18 @@ class OfficeRequestHandler(BaseHTTPRequestHandler):
 
         if request_path == "/healthz":
             self._send_response(
-                200,
+                HTTPStatus.OK,
                 json.dumps({"status": "ok"}).encode("utf-8"),
                 "application/json; charset=utf-8",
             )
             return
 
         if request_path not in {"/", "/office"}:
-            self.send_error(404)
+            self.send_error(HTTPStatus.NOT_FOUND)
             return
 
         page = Path(__file__).with_name("office.html").read_bytes()
-        self._send_response(200, page, "text/html; charset=utf-8")
+        self._send_response(HTTPStatus.OK, page, "text/html; charset=utf-8")
 
     def _send_response(self, status: int, body: bytes, content_type: str) -> None:
         self.send_response(status)
