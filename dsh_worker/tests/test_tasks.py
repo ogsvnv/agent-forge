@@ -1,5 +1,4 @@
 import pytest
-
 from dsh_worker.tasks import validate_repository_url
 
 
