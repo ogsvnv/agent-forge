@@ -86,7 +86,6 @@ services:
   dsh-worker:
     build:
       context: ./dsh_worker
-    env_file: .env
     environment:
       CELERY_BROKER_URL: redis://redis:6379/1
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
