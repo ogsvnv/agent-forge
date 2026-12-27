@@ -92,7 +92,8 @@ services:
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
       DSH_PROVIDER: ${DSH_PROVIDER:-deepseek-official}
       DSH_MODEL: ${DSH_MODEL:-deepseek-v4-flash}
-      DSH_PROFILE: ${DSH_PROFILE:-sdk-minimal}
+      DSH_PROFILE: ${DSH_PROFILE:-sdk}
+      DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-danger-full-access}
       DSH_TASK_SOFT_TIME_LIMIT_SECONDS: ${DSH_TASK_SOFT_TIME_LIMIT_SECONDS:-3600}
       GITHUB_SSH_PRIVATE_KEY: ${GITHUB_SSH_PRIVATE_KEY:-}
       DSH_WORKSPACES_DIR: /workspaces
