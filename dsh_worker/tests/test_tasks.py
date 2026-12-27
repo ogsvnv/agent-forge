@@ -177,18 +177,21 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
-    assert tasks._run_dsh(
-        dsh_home=tmp_path / "dsh-home",
-        repository=tmp_path / "repository",
-        session_id="workflow-step-1",
-        prompt="Original prompt",
-        resume=True,
-        model=None,
-        provider=None,
-        base_url=None,
-        max_tokens=None,
-        reasoning_effort=None,
-    ) == "done"
+    assert (
+        tasks._run_dsh(
+            dsh_home=tmp_path / "dsh-home",
+            repository=tmp_path / "repository",
+            session_id="workflow-step-1",
+            prompt="Original prompt",
+            resume=True,
+            model=None,
+            provider=None,
+            base_url=None,
+            max_tokens=None,
+            reasoning_effort=None,
+        )
+        == "done"
+    )
 
 
 def test_celery_task_has_graceful_and_hard_time_limits():
