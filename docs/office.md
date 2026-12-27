@@ -33,18 +33,11 @@ Celery задачи, относящиеся к конкретному этапу
 
 ## Контракт событий DSH
 
-DSH Worker работает отдельно от Docker Compose web stack и передаёт события через закрытый Redis/Celery broker. Публичный HTTP endpoint для DSH-событий не создаётся.
+DSH Worker запускается отдельным контейнером `dsh-worker` в Docker Compose. Он подписан только на очередь `dsh`; основной Celery Worker продолжает обрабатывать `default`. Контейнер подключён к отдельной Docker-сети вместе с Redis: он не имеет сетевого доступа к PostgreSQL или Django и не открывает HTTP endpoint.
 
-В окружении worker, где доступен модуль workflows.client, адаптер вызывает:
+Backend отправляет задание через `workflows.client.enqueue_dsh_execution()`. Контракт задания содержит UUID этапа, SSH URL репозитория GitHub, базовую ветку, prompt и необязательные параметры модели. Worker клонирует репозиторий в отдельную директорию, создаёт ветку `agent-forge/workflow-<step UUID>`, запускает DSH и отправляет изменения в эту ветку. Создание Pull Request и merge пока не выполняются.
 
-    from workflows.client import report_dsh_event
-
-    report_dsh_event(
-        step_id=str(step_uuid),
-        event_type="dsh.started",
-        message="DSH начал анализ задачи",
-        event_id="unique-runtime-event-id",
-    )
+События отправляются в `workflows.tasks.consume_dsh_event` через очередь `default`; Django сохраняет их в PostgreSQL и обновляет офис через Channels.
 
 Поддерживаемые переходы:
 - dsh.started, dsh.progress, dsh.message — сотрудник работает;
@@ -57,4 +50,4 @@ DSH Worker работает отдельно от Docker Compose web stack и п
 
 ## Ограничения текущего этапа
 
-В репозитории пока нет реализации запуска DSH Runtime через SDK и нет полноценного диспетчера цепочки Architect → Developer → Reviewer → QA → Release Manager. Этот PR подключает persistent-модели, event contract, Celery lifecycle signals и живое отображение состояния; фактический запуск агентов останется следующим этапом. Redis для внешнего worker должен быть доступен только через доверенную частную сеть/VPN.
+Текущий worker выполняет один этап по явному Celery-заданию. Автоматическая оркестрация всей цепочки Architect → Developer → Reviewer → QA → Release Manager, восстановление незавершённых DSH-сессий, approval callback и создание Pull Request пока не реализованы. Профиль `sdk-minimal` предоставляет shell-инструмент с широкими правами внутри контейнера: используйте только доверенные репозитории и не передавайте worker секреты, не предназначенные для агента. `GITHUB_SSH_PRIVATE_KEY` читается из `.env`, загружается в `ssh-agent`, а исходное значение удаляется из окружения процесса. Redis остаётся внутренним сервисом Compose и не должен публиковаться наружу.
