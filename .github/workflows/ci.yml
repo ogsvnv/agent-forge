@@ -67,11 +67,9 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
-      - name: Inspect dependency advisories
+      - name: Audit frontend dependencies
         working-directory: frontend
-        run: |
-          npm audit --json > /tmp/npm-audit.json || true
-          node -e "const report = require('/tmp/npm-audit.json'); for (const [name, item] of Object.entries(report.vulnerabilities || {})) console.log(JSON.stringify({name, severity: item.severity, direct: item.isDirect, range: item.range, fixAvailable: item.fixAvailable, via: item.via}));"
+        run: npm audit --audit-level=high
       - name: Check Svelte and TypeScript
         working-directory: frontend
         run: npm run check
