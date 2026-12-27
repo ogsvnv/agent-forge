@@ -4,6 +4,7 @@ import uuid
 
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.models import Q
 
 
 class Migration(migrations.Migration):
@@ -116,6 +117,13 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 fields=("project", "number"),
                 name="uniq_project_stage_number",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="projectstage",
+            constraint=models.CheckConstraint(
+                condition=Q(("number__gte", 1), ("number__lte", 8)),
+                name="project_stage_number_range",
             ),
         ),
     ]
