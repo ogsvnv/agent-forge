@@ -58,22 +58,11 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
 ) -> dict[str, str]:
     """Clone a repository, run DSH, and push the result to a task branch."""
     step_uuid = uuid.UUID(step_id)
-    repository_url = validate_repository_url(repository_url)
-    if not re.fullmatch(r"[A-Za-z0-9._/-]+", base_branch) or base_branch.startswith("-"):
-        raise ValueError("Invalid base_branch")
-    if not prompt.strip():
-        raise ValueError("prompt must not be empty")
-    if not os.environ.get("SSH_AUTH_SOCK"):
-        raise RuntimeError("GitHub SSH authentication is not configured")
-
     task_id = str(self.request.id or uuid.uuid4())
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
     workspace = workspace_root / f"{step_uuid}-{task_id}"
     repository = workspace / "repository"
     dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / f"{step_uuid}-{task_id}"
-    workspace.mkdir(parents=True, exist_ok=False)
-    dsh_home.mkdir(parents=True, exist_ok=False)
-
     event_id = task_id
     report_event(
         step_id=str(step_uuid),
@@ -83,6 +72,16 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
     )
 
     try:
+        repository_url = validate_repository_url(repository_url)
+        if not re.fullmatch(r"[A-Za-z0-9._/-]+", base_branch) or base_branch.startswith("-"):
+            raise ValueError("Invalid base_branch")
+        if not prompt.strip():
+            raise ValueError("prompt must not be empty")
+        if not os.environ.get("SSH_AUTH_SOCK"):
+            raise RuntimeError("GitHub SSH authentication is not configured")
+
+        workspace.mkdir(parents=True, exist_ok=False)
+        dsh_home.mkdir(parents=True, exist_ok=False)
         _git(
             "clone",
             "--depth",
@@ -116,6 +115,8 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
 
         with DeepSeekHarness(**harness_options) as harness:
             result = harness.run(prompt, session_id=f"workflow-step-{step_uuid}")
+        if result.finish_reason == "error":
+            raise RuntimeError("DSH reported an unsuccessful execution")
         final_response = result.final_response or ""
 
         _git("add", "--all", cwd=repository)
