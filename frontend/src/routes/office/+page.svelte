@@ -22,7 +22,7 @@
     <div class="room-label">01 / ENGINEERING · OPEN SPACE</div>
     <div class="desk-grid">
       {#each staff.slice(0, 4) as person}
-        <article class="office-desk" class:busy={person.state === "busy"} class:review={person.state === "review"}>
+        <article class={{ "office-desk": true, busy: person.state === "busy", review: person.state === "review" }}>
           <span class="person" aria-hidden="true">{person.face}</span>
           <span class="monitor" aria-hidden="true"></span>
           <strong>{person.name}</strong>
@@ -49,7 +49,7 @@
     <div class="room-label">04 / RELEASE DESK</div>
     <div class="desk-grid">
       {#each staff.slice(4) as person}
-        <article class="office-desk" class:idle={person.state === "idle"}>
+        <article class={{ "office-desk": true, idle: person.state === "idle" }}>
           <span class="person" aria-hidden="true">{person.face}</span>
           <span class="monitor" aria-hidden="true"></span>
           <strong>{person.name}</strong>
