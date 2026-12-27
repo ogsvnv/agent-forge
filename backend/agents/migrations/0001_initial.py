@@ -2,7 +2,6 @@
 
 from django.db import migrations, models
 
-
 DEFAULT_AGENTS = (
     {
         "slug": "architect",
