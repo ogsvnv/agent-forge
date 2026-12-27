@@ -1,6 +1,6 @@
 import json
-from pathlib import Path
-from unittest.mock import MagicMock, patch
+import uuid
+from unittest.mock import patch
 
 import pytest
 
@@ -62,9 +62,9 @@ def test_invalid_execution_state_fails_closed(tmp_path):
 def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
     repository = tmp_path / "repository"
     repository.mkdir()
-    step_uuid = __import__("uuid").UUID("00000000-0000-0000-0000-000000000001")
+    step_uuid = uuid.UUID("00000000-0000-0000-0000-000000000001")
     with (
-        patch("dsh_worker.tasks._git", side_effect=["", "abc123"]) as git,
+        patch("dsh_worker.tasks._git", side_effect=["", "abc123", ""]) as git,
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 0
@@ -82,11 +82,11 @@ def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
 def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
     repository = tmp_path / "repository"
     repository.mkdir()
-    step_uuid = __import__("uuid").UUID("00000000-0000-0000-0000-000000000001")
+    step_uuid = uuid.UUID("00000000-0000-0000-0000-000000000001")
     with (
         patch(
             "dsh_worker.tasks._git",
-            side_effect=["", "", "", "", "abc123"],
+            side_effect=["", "", "", "", "abc123", ""],
         ) as git,
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
