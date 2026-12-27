@@ -156,6 +156,10 @@ class ProjectStage(models.Model):
                 fields=("project", "number"),
                 name="uniq_project_stage_number",
             ),
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1, number__lte=8),
+                name="project_stage_number_range",
+            ),
         ]
         verbose_name = "Этап проекта"
         verbose_name_plural = "Этапы проекта"
