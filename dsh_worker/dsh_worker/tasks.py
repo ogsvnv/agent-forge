@@ -120,17 +120,18 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
         final_response = result.final_response or ""
 
         _git("add", "--all", cwd=repository)
-        changed = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"],
-            cwd=repository,
-            check=False,
-            capture_output=True,
-        ).returncode == 1
+        changed = (
+            subprocess.run(
+                ["git", "diff", "--cached", "--quiet"],
+                cwd=repository,
+                check=False,
+                capture_output=True,
+            ).returncode
+            == 1
+        )
         commit_sha = ""
         if changed:
-            _git(
-                "config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository
-            )
+            _git("config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository)
             _git(
                 "config",
                 "user.email",
