@@ -1,0 +1,111 @@
+"""Persistent workflow runs, steps, and their event history."""
+
+import uuid
+
+from django.db import models
+from django.db.models import Q
+
+from agents.models import AgentProfile
+
+
+class WorkflowRun(models.Model):
+    """One durable execution of a development workflow."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "В очереди"
+        RUNNING = "running", "Выполняется"
+        WAITING = "waiting", "Ожидает"
+        SUCCEEDED = "succeeded", "Завершён"
+        FAILED = "failed", "Ошибка"
+        CANCELLED = "cancelled", "Отменён"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=200)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Запуск workflow"
+        verbose_name_plural = "Запуски workflow"
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class WorkflowStep(models.Model):
+    """A role-specific step assigned to one AI employee."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "В очереди"
+        RUNNING = "running", "Выполняется"
+        REVIEW = "review", "На ревью"
+        WAITING = "waiting", "Ожидает подтверждения"
+        SUCCEEDED = "succeeded", "Завершён"
+        FAILED = "failed", "Ошибка"
+        CANCELLED = "cancelled", "Отменён"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    run = models.ForeignKey(WorkflowRun, on_delete=models.CASCADE, related_name="steps")
+    agent = models.ForeignKey(AgentProfile, on_delete=models.PROTECT, related_name="steps")
+    key = models.SlugField(max_length=40)
+    title = models.CharField(max_length=200)
+    last_message = models.TextField(blank=True)
+    sequence = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    celery_task_id = models.CharField(max_length=255, blank=True)
+    dsh_session_id = models.CharField(max_length=255, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("sequence", "created_at")
+        constraints = [
+            models.UniqueConstraint(fields=("run", "key"), name="uniq_workflow_step_key"),
+            models.UniqueConstraint(
+                fields=("agent",),
+                condition=Q(status__in=("queued", "running", "review", "waiting")),
+                name="uniq_active_step_per_agent",
+            ),
+        ]
+        verbose_name = "Этап workflow"
+        verbose_name_plural = "Этапы workflow"
+
+    def __str__(self) -> str:
+        return f"{self.run}: {self.title}"
+
+
+class WorkflowEvent(models.Model):
+    """Append-only event received from Celery, DSH, or the system."""
+
+    class Source(models.TextChoices):
+        CELERY = "celery", "Celery"
+        DSH = "dsh", "DSH"
+        SYSTEM = "system", "Система"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    step = models.ForeignKey(WorkflowStep, on_delete=models.CASCADE, related_name="events")
+    source = models.CharField(max_length=12, choices=Source.choices)
+    event_type = models.CharField(max_length=80)
+    message = models.TextField(blank=True)
+    payload = models.JSONField(default=dict, blank=True)
+    external_id = models.CharField(max_length=255, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("source", "external_id"),
+                condition=Q(external_id__isnull=False),
+                name="uniq_workflow_event_external_id",
+            ),
+        ]
+        verbose_name = "Событие workflow"
+        verbose_name_plural = "События workflow"
+
+    def __str__(self) -> str:
+        return f"{self.source}: {self.event_type}"
