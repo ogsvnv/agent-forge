@@ -108,9 +108,7 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 1
-        assert tasks._commit_and_push(
-            repository, "agent-forge/workflow-1", step_uuid
-        ) == "abc123"
+        assert tasks._commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
 
     commands = [call.args for call in git.call_args_list]
     assert ("commit", "-m", f"feat: implement workflow step {step_uuid}") in commands
