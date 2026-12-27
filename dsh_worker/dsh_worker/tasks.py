@@ -1,12 +1,16 @@
-"""Execute one workflow step inside an isolated DSH runtime."""
+"""Execute and recover workflow steps inside an isolated DSH runtime."""
 
+import fcntl
+import json
 import os
 import re
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
 
 from dsh_worker.celery import app
@@ -16,6 +20,10 @@ GITHUB_SSH_URL = re.compile(
     r"^(?:git@github\.com:|ssh://git@github\.com/)"
     r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$"
 )
+SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "3600"))
+if SOFT_TIME_LIMIT_SECONDS <= 0:
+    raise RuntimeError("DSH_TASK_SOFT_TIME_LIMIT_SECONDS must be positive")
+HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
 
 
 def validate_repository_url(repository_url: str) -> str:
@@ -37,11 +45,178 @@ def _git(*args: str, cwd: Path | None = None) -> str:
     return result.stdout.strip()
 
 
+def _read_state(state_file: Path) -> dict[str, Any]:
+    if not state_file.exists():
+        return {"status": "new"}
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Cannot read workflow recovery state: {state_file}") from exc
+    if not isinstance(state, dict) or state.get("status") not in {"running", "completed", "pushed"}:
+        raise RuntimeError(f"Unsupported workflow recovery state in {state_file}")
+    return state
+
+
+def _write_state(state_file: Path, state: dict[str, Any]) -> None:
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_file.parent,
+            prefix=f".{state_file.name}.",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = temporary_file.name
+            json.dump(state, temporary_file)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        os.replace(temporary_path, state_file)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
+def _has_saved_dsh_data(dsh_home: Path) -> bool:
+    """Return whether a DSH home contains data that must not be overwritten."""
+    return dsh_home.exists() and any(dsh_home.iterdir())
+
+
+def _prepare_repository(
+    repository_url: str,
+    base_branch: str,
+    workspace: Path,
+    repository: Path,
+    branch_name: str,
+) -> None:
+    if repository.exists():
+        if _git("remote", "get-url", "origin", cwd=repository) != repository_url:
+            raise RuntimeError("Existing workspace belongs to a different Git repository")
+    else:
+        if workspace.exists():
+            raise RuntimeError(
+                f"Incomplete workspace exists at {workspace}; inspect it before retrying"
+            )
+        workspace.mkdir(parents=True)
+        _git(
+            "clone",
+            "--depth",
+            "1",
+            "--single-branch",
+            "--branch",
+            base_branch,
+            repository_url,
+            str(repository),
+        )
+
+    local_branch = _git("branch", "--list", branch_name, cwd=repository)
+    if local_branch:
+        _git("switch", branch_name, cwd=repository)
+        return
+
+    remote_branch = subprocess.run(
+        ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch_name}"],
+        cwd=repository,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout.strip()
+    if remote_branch:
+        _git("fetch", "origin", branch_name, cwd=repository)
+        _git(
+            "switch",
+            "--track",
+            "-c",
+            branch_name,
+            f"origin/{branch_name}",
+            cwd=repository,
+        )
+    else:
+        _git("switch", "-c", branch_name, cwd=repository)
+
+
+def _run_dsh(  # noqa: PLR0913
+    *,
+    dsh_home: Path,
+    repository: Path,
+    session_id: str,
+    prompt: str,
+    resume: bool,
+    model: str | None,
+    provider: str | None,
+    base_url: str | None,
+    max_tokens: int | None,
+    reasoning_effort: str | None,
+) -> str:
+    harness_options: dict[str, Any] = {
+        "provider": provider or os.getenv("DSH_PROVIDER", "deepseek-official"),
+        "model": model or os.getenv("DSH_MODEL", "deepseek-v4-flash"),
+        "cwd": str(repository),
+        "dsh_home": str(dsh_home),
+        "profile": os.getenv("DSH_PROFILE", "sdk-minimal"),
+    }
+    effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
+    api_key = os.getenv("DEEPSEEK_API_KEY")
+    if effective_base_url:
+        harness_options["base_url"] = effective_base_url
+    if api_key:
+        harness_options["api_key"] = api_key
+    if max_tokens is not None:
+        harness_options["max_tokens"] = max_tokens
+    if reasoning_effort:
+        harness_options["reasoning_effort"] = reasoning_effort
+
+    with DeepSeekHarness(**harness_options) as harness:
+        if resume:
+            session = harness.resume_session(session_id)
+            result = session.run(
+                "Inspect the existing changes and session history, then finish only remaining "
+                "parts of the original task. Do not repeat completed actions."
+            )
+        else:
+            result = harness.run(prompt, session_id=session_id)
+
+    if result.finish_reason != "completed":
+        reason = result.finish_reason or "missing finish reason"
+        raise RuntimeError(f"DSH did not complete the task (finish_reason={reason})")
+    return result.final_response or ""
+
+
+def _commit_and_push(repository: Path, branch_name: str, step_uuid: uuid.UUID) -> str:
+    _git("add", "--all", cwd=repository)
+    diff = subprocess.run(
+        ["git", "diff", "--cached", "--quiet"],
+        cwd=repository,
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    if diff.returncode not in {0, 1}:
+        raise RuntimeError("Unable to inspect staged Git changes")
+    if diff.returncode == 1:
+        _git("config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository)
+        _git(
+            "config",
+            "user.email",
+            os.getenv("GIT_AUTHOR_EMAIL", "agent-forge@users.noreply.github.com"),
+            cwd=repository,
+        )
+        _git("commit", "-m", f"feat: implement workflow step {step_uuid}", cwd=repository)
+
+    commit_sha = _git("rev-parse", "HEAD", cwd=repository)
+    _git("push", "--set-upstream", "origin", branch_name, cwd=repository)
+    return commit_sha
+
+
 @app.task(
     bind=True,
     name="dsh_worker.tasks.execute_workflow_step",
     acks_late=True,
     reject_on_worker_lost=True,
+    soft_time_limit=SOFT_TIME_LIMIT_SECONDS,
+    time_limit=HARD_TIME_LIMIT_SECONDS,
 )
 def execute_workflow_step(  # noqa: PLR0913, PLR0915
     self: Any,
@@ -56,20 +231,17 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
 ) -> dict[str, str]:
-    """Clone a repository, run DSH, and push the result to a task branch."""
+    """Clone or resume a workflow workspace, run DSH, and push its task branch."""
     step_uuid = uuid.UUID(step_id)
     task_id = str(self.request.id or uuid.uuid4())
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
-    workspace = workspace_root / f"{step_uuid}-{task_id}"
+    workspace = workspace_root / str(step_uuid)
     repository = workspace / "repository"
-    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / f"{step_uuid}-{task_id}"
-    event_id = task_id
-    report_event(
-        step_id=str(step_uuid),
-        event_type="dsh.started",
-        message="DSH начал выполнение задачи.",
-        event_id=f"{event_id}:started",
-    )
+    state_file = workspace / "execution.json"
+    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(step_uuid)
+    session_id = f"workflow-step-{step_uuid}"
+    branch_name = f"agent-forge/workflow-{step_uuid}"
+    lock_path = workspace_root / f".{step_uuid}.lock"
 
     try:
         repository_url = validate_repository_url(repository_url)
@@ -80,70 +252,86 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
         if not os.environ.get("SSH_AUTH_SOCK"):
             raise RuntimeError("GitHub SSH authentication is not configured")
 
-        workspace.mkdir(parents=True, exist_ok=False)
-        dsh_home.mkdir(parents=True, exist_ok=False)
-        _git(
-            "clone",
-            "--depth",
-            "1",
-            "--single-branch",
-            "--branch",
-            base_branch,
-            repository_url,
-            str(repository),
-        )
-        branch_name = f"agent-forge/workflow-{step_uuid}"
-        _git("switch", "-c", branch_name, cwd=repository)
+        workspace_root.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("w", encoding="utf-8") as lock_file:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError(f"Workflow step {step_uuid} is already running") from exc
 
-        harness_options: dict[str, Any] = {
-            "provider": provider or os.getenv("DSH_PROVIDER", "deepseek-official"),
-            "model": model or os.getenv("DSH_MODEL", "deepseek-v4-flash"),
-            "cwd": str(repository),
-            "dsh_home": str(dsh_home),
-            "profile": os.getenv("DSH_PROFILE", "sdk-minimal"),
-        }
-        effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
-        api_key = os.getenv("DEEPSEEK_API_KEY")
-        if effective_base_url:
-            harness_options["base_url"] = effective_base_url
-        if api_key:
-            harness_options["api_key"] = api_key
-        if max_tokens is not None:
-            harness_options["max_tokens"] = max_tokens
-        if reasoning_effort:
-            harness_options["reasoning_effort"] = reasoning_effort
-
-        with DeepSeekHarness(**harness_options) as harness:
-            result = harness.run(prompt, session_id=f"workflow-step-{step_uuid}")
-        if result.finish_reason == "error":
-            raise RuntimeError("DSH reported an unsuccessful execution")
-        final_response = result.final_response or ""
-
-        _git("add", "--all", cwd=repository)
-        changed = (
-            subprocess.run(
-                ["git", "diff", "--cached", "--quiet"],
-                cwd=repository,
-                check=False,
-                capture_output=True,
-            ).returncode
-            == 1
-        )
-        commit_sha = ""
-        if changed:
-            _git("config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository)
-            _git(
-                "config",
-                "user.email",
-                os.getenv("GIT_AUTHOR_EMAIL", "agent-forge@users.noreply.github.com"),
-                cwd=repository,
+            report_event(
+                step_id=str(step_uuid),
+                event_type="dsh.started",
+                message="DSH начал выполнение задачи.",
+                event_id=f"{task_id}:started",
             )
-            _git("commit", "-m", f"feat: implement workflow step {step_uuid}", cwd=repository)
-            commit_sha = _git("rev-parse", "HEAD", cwd=repository)
-            _git("push", "--set-upstream", "origin", branch_name, cwd=repository)
+            state = _read_state(state_file)
+            if state["status"] != "new" and state.get("session_id") != session_id:
+                raise RuntimeError("Recovery state references a different DSH session")
+            has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
+            _prepare_repository(
+                repository_url,
+                base_branch,
+                workspace,
+                repository,
+                branch_name,
+            )
+            dsh_home.mkdir(parents=True, exist_ok=True)
+            if state["status"] == "new" and has_saved_dsh_data:
+                raise RuntimeError(
+                    "DSH_HOME contains session data but the workspace recovery state is missing"
+                )
+
+            if state["status"] == "new":
+                _write_state(state_file, {"status": "running", "session_id": session_id})
+                final_response = _run_dsh(
+                    dsh_home=dsh_home,
+                    repository=repository,
+                    session_id=session_id,
+                    prompt=prompt,
+                    resume=False,
+                    model=model,
+                    provider=provider,
+                    base_url=base_url,
+                    max_tokens=max_tokens,
+                    reasoning_effort=reasoning_effort,
+                )
+                _write_state(
+                    state_file,
+                    {"status": "completed", "session_id": session_id},
+                )
+            elif state["status"] == "running":
+                final_response = _run_dsh(
+                    dsh_home=dsh_home,
+                    repository=repository,
+                    session_id=session_id,
+                    prompt=prompt,
+                    resume=True,
+                    model=model,
+                    provider=provider,
+                    base_url=base_url,
+                    max_tokens=max_tokens,
+                    reasoning_effort=reasoning_effort,
+                )
+                _write_state(
+                    state_file,
+                    {"status": "completed", "session_id": session_id},
+                )
+            else:
+                final_response = ""
+
+            commit_sha = _commit_and_push(repository, branch_name, step_uuid)
+            _write_state(
+                state_file,
+                {
+                    "status": "pushed",
+                    "session_id": session_id,
+                    "commit_sha": commit_sha,
+                },
+            )
 
         payload = {
-            "session_id": f"workflow-step-{step_uuid}",
+            "session_id": session_id,
             "branch": branch_name,
             "commit_sha": commit_sha,
             "workspace": str(repository),
@@ -152,15 +340,25 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.completed",
             message="DSH завершил задачу." if not final_response else final_response[:500],
-            event_id=f"{event_id}:completed",
+            event_id=f"{task_id}:completed",
             payload=payload,
         )
         return {"branch": branch_name, "commit_sha": commit_sha, "workspace": str(repository)}
+    except SoftTimeLimitExceeded:
+        report_event(
+            step_id=str(step_uuid),
+            event_type="dsh.failed",
+            message=(
+                "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления."
+            ),
+            event_id=f"{task_id}:failed",
+        )
+        raise
     except Exception as exc:
         report_event(
             step_id=str(step_uuid),
             event_type="dsh.failed",
             message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            event_id=f"{event_id}:failed",
+            event_id=f"{task_id}:failed",
         )
         raise
