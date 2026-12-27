@@ -10,6 +10,7 @@ class ProjectStageInline(admin.TabularInline):
 
     model = ProjectStage
     extra = 0
+    can_delete = False
     fields = ("number", "title", "responsible_agent", "status", "last_message")
     ordering = ("number",)
 
@@ -22,6 +23,12 @@ class ProjectAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "description", "repository_url")
     readonly_fields = ("id", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
     inlines = (ProjectStageInline,)
 
 
