@@ -77,7 +77,7 @@
   <div>
     <div class="eyebrow">AGENT FORGE / PROJECT MANAGEMENT</div>
     <h1>Новый проект</h1>
-    <p>Укажите основные сведения. Остальные этапы организации работы возьмёт на себя Project Manager.</p>
+    <p>Укажите основные сведения о проекте. Его работа будет организована по восьми стандартным этапам.</p>
   </div>
   <a class="back-link" href="/projects">← Все проекты</a>
 </section>
