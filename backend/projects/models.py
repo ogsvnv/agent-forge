@@ -4,6 +4,8 @@ import uuid
 
 from agents.models import AgentProfile
 from django.db import models
+from django.db.models import Q
+from django.db.transaction import atomic
 
 
 DEFAULT_PROJECT_STAGES = (
@@ -96,7 +98,7 @@ class Project(models.Model):
         from django.db import transaction  # noqa: PLC0415
 
         is_new = self._state.adding
-        with transaction.atomic():
+        with atomic():
             super().save(*args, **kwargs)
             if is_new:
                 agents = {
@@ -159,7 +161,7 @@ class ProjectStage(models.Model):
                 name="uniq_project_stage_number",
             ),
             models.CheckConstraint(
-                condition=models.Q(number__gte=1, number__lte=8),
+                condition=Q(number__gte=1, number__lte=8),
                 name="project_stage_number_range",
             ),
         ]
