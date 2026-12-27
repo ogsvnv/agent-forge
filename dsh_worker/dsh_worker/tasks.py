@@ -52,7 +52,7 @@ def _read_state(state_file: Path) -> dict[str, Any]:
         state = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Cannot read workflow recovery state: {state_file}") from exc
-    if state.get("status") not in {"running", "completed", "pushed"}:
+    if not isinstance(state, dict) or state.get("status") not in {"running", "completed", "pushed"}:
         raise RuntimeError(f"Unsupported workflow recovery state in {state_file}")
     return state
 
@@ -335,7 +335,7 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
         report_event(
             step_id=str(step_uuid),
             event_type="dsh.failed",
-            message="DSH превысил лимит времени; сессия сохранена для безопасного продолжения.",
+            message="Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
             event_id=f"{task_id}:failed",
         )
         raise
