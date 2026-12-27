@@ -4,12 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-
 from dsh_worker.tasks import (
     _commit_and_push,
     _read_state,
     _run_dsh,
     _write_state,
+    HARD_TIME_LIMIT_SECONDS,
+    SOFT_TIME_LIMIT_SECONDS,
     execute_workflow_step,
     validate_repository_url,
 )
@@ -173,5 +174,5 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
 
 
 def test_celery_task_has_graceful_and_hard_time_limits():
-    assert execute_workflow_step.soft_time_limit == 3600
-    assert execute_workflow_step.time_limit == 3660
+    assert execute_workflow_step.soft_time_limit == SOFT_TIME_LIMIT_SECONDS
+    assert execute_workflow_step.time_limit == HARD_TIME_LIMIT_SECONDS
