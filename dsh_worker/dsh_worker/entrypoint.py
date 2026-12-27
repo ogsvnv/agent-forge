@@ -45,7 +45,7 @@ def main() -> None:
     else:
         print("GITHUB_SSH_PRIVATE_KEY is empty; Git operations will fail.", file=sys.stderr)
 
-    if len(sys.argv) < 2:
+    if not sys.argv[1:]:
         raise SystemExit("A worker command is required")
     os.execvp(sys.argv[1], sys.argv[1:])
 
