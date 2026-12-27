@@ -39,9 +39,7 @@ class AuthenticationApiTests(TestCase):
         self.assertTrue(user.is_staff)
         self.assertIn("_auth_user_id", self.client.session)
         self.assertTrue(AuditLog.objects.filter(action="auth.bootstrap", actor=user).exists())
-        self.assertTrue(
-            BootstrapState.objects.filter(key=BootstrapState.INITIAL_ADMIN).exists()
-        )
+        self.assertTrue(BootstrapState.objects.filter(key=BootstrapState.INITIAL_ADMIN).exists())
 
     def test_initial_setup_is_closed_after_first_user_exists(self):
         User.objects.create_user(username="existing", password="SafePass-2026!xy")
@@ -107,9 +105,7 @@ class UserManagementApiTests(TestCase):
         user = User.objects.get(username="developer")
         self.assertFalse(user.is_superuser)
         self.assertFalse(user.is_staff)
-        self.assertTrue(
-            AuditLog.objects.filter(actor=self.admin, action="http.mutation").exists()
-        )
+        self.assertTrue(AuditLog.objects.filter(actor=self.admin, action="http.mutation").exists())
 
     def test_regular_user_cannot_list_accounts(self):
         regular_user = User.objects.create_user(username="member", password="SafePass-2026!xy")

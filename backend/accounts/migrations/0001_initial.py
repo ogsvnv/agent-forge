@@ -7,9 +7,7 @@ from django.db import migrations, models
 
 def create_bootstrap_state(apps, schema_editor):
     bootstrap_state = apps.get_model("accounts", "BootstrapState")
-    bootstrap_state.objects.using(schema_editor.connection.alias).get_or_create(
-        key="initial-admin"
-    )
+    bootstrap_state.objects.using(schema_editor.connection.alias).get_or_create(key="initial-admin")
 
 
 def remove_bootstrap_state(apps, schema_editor):

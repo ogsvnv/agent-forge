@@ -83,9 +83,7 @@ def initial_admin_setup(request):  # noqa: PLR0911
     email = str(payload.get("email", "")).strip()
     password = payload.get("password", "")
     if not username or not isinstance(password, str) or not password:
-        return JsonResponse(
-            {"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST
-        )
+        return JsonResponse({"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST)
 
     candidate = User(username=username, email=email)
     try:
@@ -133,9 +131,7 @@ def sign_in(request):
     username = str(payload.get("username", "")).strip()
     password = payload.get("password", "")
     if not username or not isinstance(password, str) or not password:
-        return JsonResponse(
-            {"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST
-        )
+        return JsonResponse({"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST)
 
     user = authenticate(request, username=username, password=password)
     if user is None:
@@ -183,9 +179,7 @@ def user_list_create(request):  # noqa: PLR0911
     password = payload.get("password", "")
     is_admin = payload.get("is_admin", False)
     if not username or not isinstance(password, str) or not password:
-        return JsonResponse(
-            {"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST
-        )
+        return JsonResponse({"detail": "Укажите логин и пароль."}, status=HTTPStatus.BAD_REQUEST)
     if not isinstance(is_admin, bool):
         return JsonResponse(
             {"detail": "Поле is_admin должно быть логическим."},
