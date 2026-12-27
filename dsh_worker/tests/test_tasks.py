@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from dsh_worker.tasks import (
     _commit_and_push,
+    _has_saved_dsh_data,
     _read_state,
     _run_dsh,
     _write_state,
@@ -184,3 +185,15 @@ def test_non_object_execution_state_fails_closed(tmp_path):
 
     with pytest.raises(RuntimeError, match="Unsupported workflow recovery state"):
         _read_state(state_file)
+
+
+def test_saved_dsh_data_is_detected_without_removing_it(tmp_path):
+    dsh_home = tmp_path / "dsh-home"
+    dsh_home.mkdir()
+    assert not _has_saved_dsh_data(dsh_home)
+
+    session_file = dsh_home / "session.jsonl"
+    session_file.write_text("session", encoding="utf-8")
+
+    assert _has_saved_dsh_data(dsh_home)
+    assert session_file.read_text(encoding="utf-8") == "session"
