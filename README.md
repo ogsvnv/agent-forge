@@ -11,7 +11,7 @@ Agent Forge — прототип системы управления коман�
 1. Клонируйте репозиторий: `git clone https://github.com/ogsvnv/agent-forge.git`.
 2. Перейдите в каталог проекта и создайте настройки: `cp .env.example .env`.
 3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
-4. Запишите его в `DJANGO_SECRET_KEY`, замените `POSTGRES_PASSWORD` в `.env`.
+4. Запишите его в `DJANGO_SECRET_KEY`, замените `POSTGRES_PASSWORD` в `.env`. Для запуска DSH также задайте `DEEPSEEK_API_KEY`, `DSH_MODEL` и `GITHUB_SSH_PRIVATE_KEY`.
 5. Запустите: `docker compose up -d --build`.
 6. Создайте администратора: `docker compose exec backend python manage.py createsuperuser`.
 
@@ -33,7 +33,7 @@ ssh -L 8080:127.0.0.1:8080 user@server
 - Nginx как единая точка входа.
 - Docker Compose для запуска сервисов.
 
-Профили пяти AI-сотрудников создаются миграцией и редактируются в Django Admin. Запуски, этапы и история событий workflow хранятся в PostgreSQL; Celery и внешний DSH Worker обновляют состояния через единый журнал событий. Сам DSH Runtime и полный запуск цепочки агентов пока не реализованы.
+Профили пяти AI-сотрудников создаются миграцией и редактируются в Django Admin. Запуски, этапы и история событий workflow хранятся в PostgreSQL. Отдельный контейнер `dsh-worker` получает задания из очереди `dsh`, запускает DSH через Python SDK, работает с отдельной копией GitHub-репозитория и отправляет события обратно в Django через очередь `default`. Полный диспетчер цепочки агентов и автоматическое создание Pull Request остаются следующими этапами.
 
 ## Структура
 
@@ -42,6 +42,7 @@ ssh -L 8080:127.0.0.1:8080 user@server
 ├── backend/                 # Django, Channels, Celery
 ├── frontend/                # SvelteKit + TypeScript
 ├── deployment/              # Nginx
+├── dsh_worker/              # изолированный DSH/Celery worker
 ├── docs/deployment.md       # Запуск на сервере
 ├── docker-compose.yml
 ├── .env.example
