@@ -1,7 +1,5 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap");
-
 :root {
-  font-family: "DM Sans", sans-serif;
+  font-family: Inter, "Segoe UI", sans-serif;
   color: #25312b;
   background: #f3f5f1;
   font-synthesis: none;
