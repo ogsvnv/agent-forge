@@ -23,12 +23,6 @@ class ProjectAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "description", "repository_url")
     readonly_fields = ("id", "created_at", "updated_at")
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
     inlines = (ProjectStageInline,)
 
 
@@ -40,3 +34,9 @@ class ProjectStageAdmin(admin.ModelAdmin):
     list_filter = ("status", "responsible_agent")
     search_fields = ("project__name", "title", "description", "last_message")
     readonly_fields = ("id", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
