@@ -100,7 +100,7 @@ Redis используется как broker Celery и как channel layer дл
 
 ### DSH Worker
 
-DSH Worker — отдельный контейнер Compose со своим образом, Celery-приложением и очередью `dsh`. Он запускается от непривилегированного пользователя, с `read_only` root filesystem, без Linux capabilities и без доступа к Docker socket или PostgreSQL. В контейнер передаются только broker URL, настройки модели и GitHub SSH credential. Для каждого задания создаются отдельные workspace и DSH_HOME. Concurrency и prefetch равны 1.
+DSH Worker — отдельный контейнер Compose со своим образом, Celery-приложением и очередью `dsh`. Он запускается от непривилегированного пользователя, с `read_only` root filesystem, без Linux capabilities и без доступа к Docker socket. Для него создана отдельная Docker-сеть: он видит Redis, но не имеет сетевого маршрута к PostgreSQL и Django. В контейнер передаются только broker URL, настройки модели и GitHub SSH credential. Для каждого задания создаются отдельные workspace и DSH_HOME. Concurrency и prefetch равны 1.
 
 Django и браузер не обращаются к DSH напрямую. Backend ставит задачу в очередь `dsh`; worker запускает DSH через Python SDK и публикует события в очередь `default`, где их сохраняет Django. Redis доступен только внутри сети Compose и не публикуется наружу. Рабочие каталоги и DSH_HOME находятся в отдельных Docker volumes.
 
