@@ -8,7 +8,7 @@ from projects.models import Project, ProjectStage
 
 
 def _serialize_project(project: Project, *, include_stages: bool = False) -> dict:
-    stages = list(project.stages.select_related("responsible_agent").all())
+    stages = list(project.stages.all())
     completed_stages = sum(stage.status == ProjectStage.Status.COMPLETED for stage in stages)
     payload = {
         "id": str(project.pk),
