@@ -15,8 +15,6 @@ django_asgi_app = get_asgi_application()
 application = ProtocolTypeRouter(
     {
         "http": django_asgi_app,
-        "websocket": AuthMiddlewareStack(
-            URLRouter([path("ws/health/", HealthConsumer.as_asgi())])
-        ),
+        "websocket": AuthMiddlewareStack(URLRouter([path("ws/health/", HealthConsumer.as_asgi())])),
     }
 )
