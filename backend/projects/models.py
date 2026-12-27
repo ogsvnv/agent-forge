@@ -2,9 +2,8 @@
 
 import uuid
 
-from django.db import models, transaction
-
 from agents.models import AgentProfile
+from django.db import models, transaction
 
 
 DEFAULT_PROJECT_STAGES = (
