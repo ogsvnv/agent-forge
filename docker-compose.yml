@@ -80,6 +80,38 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  dsh-worker:
+    build:
+      context: ./dsh_worker
+    env_file: .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/1
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      DSH_PROVIDER: ${DSH_PROVIDER:-deepseek-official}
+      DSH_MODEL: ${DSH_MODEL:-deepseek-v4-flash}
+      DSH_PROFILE: ${DSH_PROFILE:-sdk-minimal}
+      GITHUB_SSH_PRIVATE_KEY: ${GITHUB_SSH_PRIVATE_KEY:-}
+      DSH_WORKSPACES_DIR: /workspaces
+      DSH_HOME: /dsh-home
+    volumes:
+      - dsh_workspaces:/workspaces
+      - dsh_home:/dsh-home
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 4g
+    cpus: 2.0
+    restart: unless-stopped
+
   beat:
     build:
       context: ./backend
@@ -131,3 +163,5 @@ volumes:
   redis_data:
   static_data:
   media_data:
+  dsh_workspaces:
+  dsh_home:
