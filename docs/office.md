@@ -33,7 +33,7 @@ Celery задачи, относящиеся к конкретному этапу
 
 ## Контракт событий DSH
 
-DSH Worker запускается отдельным контейнером `dsh-worker` в Docker Compose. Он подписан только на очередь `dsh`; основной Celery Worker продолжает обрабатывать `default`. Контейнер не подключается к PostgreSQL и не открывает HTTP endpoint.
+DSH Worker запускается отдельным контейнером `dsh-worker` в Docker Compose. Он подписан только на очередь `dsh`; основной Celery Worker продолжает обрабатывать `default`. Контейнер подключён к отдельной Docker-сети вместе с Redis: он не имеет сетевого доступа к PostgreSQL или Django и не открывает HTTP endpoint.
 
 Backend отправляет задание через `workflows.client.enqueue_dsh_execution()`. Контракт задания содержит UUID этапа, SSH URL репозитория GitHub, базовую ветку, prompt и необязательные параметры модели. Worker клонирует репозиторий в отдельную директорию, создаёт ветку `agent-forge/workflow-<step UUID>`, запускает DSH и отправляет изменения в эту ветку. Создание Pull Request и merge пока не выполняются.
 
