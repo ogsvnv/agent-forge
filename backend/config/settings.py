@@ -31,6 +31,8 @@ INSTALLED_APPS = [
     "rest_framework",
     "channels",
     "health.apps.HealthConfig",
+    "agents.apps.AgentsConfig",
+    "workflows.apps.WorkflowsConfig",
 ]
 
 MIDDLEWARE = [

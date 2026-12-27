@@ -1,0 +1,179 @@
+"""Tests for workflow persistence and live office projections."""
+
+from http import HTTPStatus
+
+from agents.models import AgentProfile
+from django.db import IntegrityError, transaction
+from django.test import TestCase
+from django.urls import reverse
+
+from workflows.events import record_workflow_event
+from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.signals import on_task_postrun, on_task_prerun
+
+
+class OfficeApiTests(TestCase):
+    """Verify that the office is built from persisted employee records."""
+
+    def test_office_returns_seeded_employee_profiles_as_idle(self):
+        response = self.client.get(reverse("office-summary"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()
+        self.assertEqual(payload["counts"]["total"], 5)
+        self.assertEqual(payload["counts"]["working"], 0)
+        self.assertEqual(payload["counts"]["review"], 0)
+        self.assertEqual(
+            {agent["id"] for agent in payload["agents"]},
+            {"architect", "developer", "reviewer", "tester", "release"},
+        )
+        self.assertEqual(payload["events"], [])
+
+    def test_office_reflects_active_workflow_step(self):
+        agent = AgentProfile.objects.get(slug="developer")
+        run = WorkflowRun.objects.create(title="Подключить live office")
+        step = WorkflowStep.objects.create(
+            run=run,
+            agent=agent,
+            key="implement",
+            title="Подключить API офиса",
+        )
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.started",
+            message="DSH приступил к реализации.",
+            external_id="evt-start-1",
+        )
+
+        payload = self.client.get(reverse("office-summary")).json()
+        developer = next(item for item in payload["agents"] if item["id"] == "developer")
+        self.assertEqual(developer["state"], "working")
+        self.assertEqual(developer["status"], "В работе")
+        self.assertEqual(developer["task"], "DSH приступил к реализации.")
+        self.assertEqual(payload["counts"]["working"], 1)
+
+
+class WorkflowEventTests(TestCase):
+    """Verify event idempotency and state transitions."""
+
+    def setUp(self):
+        self.agent = AgentProfile.objects.get(slug="architect")
+        self.run = WorkflowRun.objects.create(title="Тест workflow")
+        self.step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=self.agent,
+            key="design",
+            title="Спроектировать решение",
+        )
+
+    def test_dsh_event_is_persisted_and_moves_step_to_review(self):
+        event = record_workflow_event(
+            step_id=self.step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="review.started",
+            message="Результат передан на ревью.",
+            payload={"session_id": "session-123"},
+            external_id="dsh-event-1",
+        )
+
+        self.step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.assertEqual(event.source, WorkflowEvent.Source.DSH)
+        self.assertEqual(self.step.status, WorkflowStep.Status.REVIEW)
+        self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
+        self.assertEqual(self.step.last_message, "Результат передан на ревью.")
+        self.assertEqual(self.step.dsh_session_id, "session-123")
+
+    def test_duplicate_external_event_does_not_create_duplicate(self):
+        kwargs = {
+            "step_id": self.step.pk,
+            "source": WorkflowEvent.Source.DSH,
+            "event_type": "dsh.progress",
+            "message": "Выполняется.",
+            "external_id": "same-event-id",
+        }
+        first = record_workflow_event(**kwargs)
+        second = record_workflow_event(**kwargs)
+
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(WorkflowEvent.objects.count(), 1)
+
+    def test_successful_celery_step_updates_run_and_finishes_step(self):
+        record_workflow_event(
+            step_id=self.step.pk,
+            source=WorkflowEvent.Source.CELERY,
+            event_type="task.started",
+            payload={"task_id": "task-1"},
+            external_id="task-1:started",
+        )
+        record_workflow_event(
+            step_id=self.step.pk,
+            source=WorkflowEvent.Source.CELERY,
+            event_type="task.succeeded",
+            payload={"task_id": "task-1"},
+            external_id="task-1:succeeded",
+        )
+
+        self.step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
+        self.assertEqual(self.step.celery_task_id, "task-1")
+        self.assertIsNotNone(self.step.started_at)
+        self.assertIsNotNone(self.step.finished_at)
+        self.assertEqual(self.run.status, WorkflowRun.Status.SUCCEEDED)
+
+    def test_celery_lifecycle_signals_are_scoped_to_workflow_tasks(self):
+        sender = type("TrackedTask", (), {"name": "workflow.execute"})()
+        signal_kwargs = {"kwargs": {"workflow_step_id": str(self.step.pk)}}
+
+        on_task_prerun(sender, "celery-task-1", **signal_kwargs)
+        on_task_postrun(sender, "celery-task-1", state="SUCCESS", **signal_kwargs)
+
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
+        self.assertEqual(self.step.celery_task_id, "celery-task-1")
+        self.assertEqual(
+            self.step.events.count(),
+            2,
+        )
+
+    def test_terminal_step_does_not_return_to_running(self):
+        record_workflow_event(
+            step_id=self.step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+        )
+        record_workflow_event(
+            step_id=self.step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.progress",
+            message="Late progress event.",
+        )
+
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
+
+
+class WorkflowStepConstraintTests(TestCase):
+    """Ensure one employee cannot occupy two active desks at once."""
+
+    def test_agent_cannot_have_two_active_steps(self):
+        agent = AgentProfile.objects.get(slug="reviewer")
+        first_run = WorkflowRun.objects.create(title="Первый запуск")
+        second_run = WorkflowRun.objects.create(title="Второй запуск")
+        WorkflowStep.objects.create(
+            run=first_run,
+            agent=agent,
+            key="review",
+            title="Проверить изменения",
+        )
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            WorkflowStep.objects.create(
+                run=second_run,
+                agent=agent,
+                key="review",
+                title="Второе ревью",
+            )

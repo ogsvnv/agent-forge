@@ -1,6 +1,8 @@
 <script lang="ts">
-  type AgentState = "working" | "review" | "idle";
+  import { onMount } from "svelte";
+
   type AgentId = "architect" | "developer" | "reviewer" | "tester" | "release";
+  type AgentState = "working" | "review" | "idle";
   type Agent = {
     id: AgentId;
     name: string;
@@ -9,60 +11,75 @@
     state: AgentState;
     status: string;
     task: string;
+    run_id: string | null;
+    step_id: string | null;
+  };
+  type OfficeEvent = {
+    id: string;
+    agent: string;
+    message: string;
+    created_at: string;
+  };
+  type OfficeSnapshot = {
+    agents: Agent[];
+    events: OfficeEvent[];
+    counts: { total: number; working: number; review: number; idle: number };
   };
 
-  const agents: Agent[] = [
-    {
-      id: "architect", name: "Mira Chen", initials: "MC", role: "Архитектор",
-      state: "working", status: "Планирует",
-      task: "Проектирует архитектуру нового workflow и распределение ответственности между AI-сотрудниками."
-    },
-    {
-      id: "developer", name: "Alex Morgan", initials: "AM", role: "Python-разработчик",
-      state: "working", status: "Разработка",
-      task: "Реализует функциональность, вносит изменения в код и подготавливает результат для проверки."
-    },
-    {
-      id: "reviewer", name: "Sam Rivera", initials: "SR", role: "Code Reviewer",
-      state: "review", status: "На ревью",
-      task: "Проверяет изменения, ищет регрессии и формирует замечания для разработчика."
-    },
-    {
-      id: "tester", name: "Nika Petrov", initials: "NP", role: "QA Engineer",
-      state: "working", status: "Тестирует",
-      task: "Проверяет сценарии запуска, ошибки интеграции и граничные случаи."
-    },
-    {
-      id: "release", name: "Jordan Lee", initials: "JL", role: "Release Manager",
-      state: "idle", status: "Ожидает",
-      task: "Ожидает проверенный результат, чтобы подготовить pull request и релиз."
-    }
-  ];
-
-  const events = [
-    { agent: "Alex Morgan", text: "завершил модуль очереди задач.", time: "5 минут назад" },
-    { agent: "Sam Rivera", text: "проверяет изменения в pull request.", time: "12 минут назад" },
-    { agent: "Nika Petrov", text: "запустила набор автоматических тестов.", time: "18 минут назад" }
-  ];
-
+  let agents = $state<Agent[]>([]);
+  let events = $state<OfficeEvent[]>([]);
   let activeFilter: "all" | AgentState = $state("all");
-  let selectedAgentId: AgentId | null = $state("architect");
+  let selectedAgentId: AgentId | null = $state(null);
   let zoom = $state(1);
+  let isConnected = $state(false);
+  let isLoading = $state(true);
+  let loadError = $state("");
 
-  let selectedAgent: Agent | undefined = $derived(
+  const selectedAgent: Agent | undefined = $derived(
     agents.find((agent) => agent.id === selectedAgentId)
   );
-  let workingCount = $derived(agents.filter((agent) => agent.state === "working").length);
-  let reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
-  let idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
+  const workingCount = $derived(agents.filter((agent) => agent.state === "working").length);
+  const reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
+  const idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
+
+  function agentById(id: AgentId): Agent | undefined {
+    return agents.find((agent) => agent.id === id);
+  }
+
+  function getAgentState(id: AgentId): AgentState {
+    return agentById(id)?.state ?? "idle";
+  }
+
+  async function refreshOffice(): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/office/", {
+        headers: { Accept: "application/json" }
+      });
+      if (!response.ok) {
+        throw new Error("Не удалось загрузить состояние офиса (" + response.status + ").");
+      }
+
+      const snapshot: OfficeSnapshot = await response.json();
+      agents = snapshot.agents;
+      events = snapshot.events;
+      if (!agents.some((agent) => agent.id === selectedAgentId)) {
+        selectedAgentId = agents[0]?.id ?? null;
+      }
+      loadError = "";
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки офиса.";
+    } finally {
+      isLoading = false;
+    }
+  }
 
   function selectAgent(id: AgentId): void {
     selectedAgentId = id;
   }
 
   function isVisible(id: AgentId): boolean {
-    const agent = agents.find((item) => item.id === id);
-    return activeFilter === "all" || agent?.state === activeFilter;
+    const agent = agentById(id);
+    return Boolean(agent) && (activeFilter === "all" || agent?.state === activeFilter);
   }
 
   function applyFilter(filter: "all" | AgentState): void {
@@ -87,11 +104,64 @@
   function resetZoom(): void {
     zoom = 1;
   }
+
+  function formatEventTime(value: string): string {
+    return new Date(value).toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  onMount(() => {
+    let socket: WebSocket | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+
+    function connect(): void {
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(protocol + "://" + window.location.host + "/ws/office/");
+
+      socket.onopen = () => {
+        isConnected = true;
+        void refreshOffice();
+      };
+      socket.onmessage = (message) => {
+        try {
+          const update = JSON.parse(message.data) as { type?: string };
+          if (update.type === "office.changed") {
+            void refreshOffice();
+          }
+        } catch {
+          loadError = "Получено некорректное уведомление офиса.";
+        }
+      };
+      socket.onclose = () => {
+        isConnected = false;
+        if (!stopped) {
+          reconnectTimer = setTimeout(connect, 3000);
+        }
+      };
+      socket.onerror = () => socket?.close();
+    }
+
+    void refreshOffice();
+    connect();
+
+    return () => {
+      stopped = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+      }
+      socket?.close();
+    };
+  });
 </script>
 
 <svelte:head>
   <title>Офис разработки — Agent Forge</title>
-  <meta name="description" content="План офиса Agent Forge, рабочие места и демонстрационная активность AI-команды." />
+  <meta name="description" content="План офиса Agent Forge с текущими состояниями AI-сотрудников и workflow." />
 </svelte:head>
 
 <section class="page-heading">
@@ -100,7 +170,7 @@
     <h1>Офис разработки</h1>
     <p>Рабочее пространство AI-команды: от архитектуры до подготовки релиза.</p>
   </div>
-  <span class="environment-badge demo-badge"><i></i> DEMO FLOORPLAN</span>
+  <span class="environment-badge live-badge" class:disconnected={!isConnected}><i></i> {isConnected ? "LIVE OFFICE" : "RECONNECTING"}</span>
 </section>
 
 <section class="office-stats" aria-label="Состояние команды">
@@ -142,7 +212,7 @@
     </div>
 
     <div class="map-viewport" aria-label="Интерактивный план офиса сверху">
-      <svg class="floor-svg" id="floor-svg" style={"transform: scale(" + zoom + ")"} viewBox="0 0 1000 600" role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и пять рабочих мест">
+      <svg class="floor-svg" id="floor-svg" style={"transform: scale(" + zoom + ")"} viewBox="0 0 1000 600" role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и рабочие места">
               <defs>
                 <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/></pattern>
                 <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/></filter>
@@ -204,7 +274,7 @@
               <text x="871" y="484" fill="#8f806c" font-size="7" text-anchor="middle">LOUNGE</text>
 
               <!-- Стол архитектора -->
-              <g class="station state-working" class:selected={selectedAgentId === "architect"} class:is-hidden={!isVisible("architect")} data-agent="architect" data-state="working" tabindex="0" role="button" aria-label="Рабочее место архитектора Mira Chen" aria-pressed={selectedAgentId === "architect"} onclick={() => selectAgent("architect")} onkeydown={(event) => handleStationKeydown(event, "architect")}>
+              <g class="station" class:state-working={getAgentState("architect") === "working"} class:state-review={getAgentState("architect") === "review"} class:state-idle={getAgentState("architect") === "idle"} class:selected={selectedAgentId === "architect"} class:is-hidden={!isVisible("architect")} data-agent="architect" data-state={getAgentState("architect")} tabindex="0" role="button" aria-label={"Рабочее место архитектора: " + (agentById("architect")?.name ?? "architect")} aria-pressed={selectedAgentId === "architect"} onclick={() => selectAgent("architect")} onkeydown={(event) => handleStationKeydown(event, "architect")}>
                 <rect class="desk-top" x="318" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="373" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="378" y="135" width="54" height="26" rx="2"/>
@@ -215,14 +285,14 @@
                 <circle class="avatar-ring" cx="405" cy="211" r="14"/>
                 <circle class="avatar-face" cx="405" cy="207" r="5"/>
                 <path class="avatar-body" d="M395 217q10-13 20 0v3h-20z"/>
-                <text class="avatar-initials" x="405" y="232">MC</text>
+                <text class="avatar-initials" x="405" y="232">{agentById("architect")?.initials ?? "AR"}</text>
                 <circle class="station-dot" cx="480" cy="129" r="5"/>
-                <text class="station-name" x="405" y="246">Mira Chen</text>
-                <text class="station-role" x="405" y="260">Архитектор</text>
+                <text class="station-name" x="405" y="246">{agentById("architect")?.name ?? "Architect"}</text>
+                <text class="station-role" x="405" y="260">{agentById("architect")?.role ?? "Архитектор"}</text>
               </g>
 
               <!-- Стол разработчика -->
-              <g class="station state-working" class:selected={selectedAgentId === "developer"} class:is-hidden={!isVisible("developer")} data-agent="developer" data-state="working" tabindex="0" role="button" aria-label="Рабочее место разработчика Alex Morgan" aria-pressed={selectedAgentId === "developer"} onclick={() => selectAgent("developer")} onkeydown={(event) => handleStationKeydown(event, "developer")}>
+              <g class="station" class:state-working={getAgentState("developer") === "working"} class:state-review={getAgentState("developer") === "review"} class:state-idle={getAgentState("developer") === "idle"} class:selected={selectedAgentId === "developer"} class:is-hidden={!isVisible("developer")} data-agent="developer" data-state={getAgentState("developer")} tabindex="0" role="button" aria-label={"Рабочее место разработчика: " + (agentById("developer")?.name ?? "developer")} aria-pressed={selectedAgentId === "developer"} onclick={() => selectAgent("developer")} onkeydown={(event) => handleStationKeydown(event, "developer")}>
                 <rect class="desk-top" x="513" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="568" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="573" y="135" width="54" height="26" rx="2"/>
@@ -233,14 +303,14 @@
                 <circle class="avatar-ring" cx="600" cy="211" r="14"/>
                 <circle class="avatar-face" cx="600" cy="207" r="5"/>
                 <path class="avatar-body" d="M590 217q10-13 20 0v3h-20z" fill="#7765a8"/>
-                <text class="avatar-initials" x="600" y="232">AM</text>
+                <text class="avatar-initials" x="600" y="232">{agentById("developer")?.initials ?? "DV"}</text>
                 <circle class="station-dot" cx="675" cy="129" r="5"/>
-                <text class="station-name" x="600" y="246">Alex Morgan</text>
-                <text class="station-role" x="600" y="260">Разработчик</text>
+                <text class="station-name" x="600" y="246">{agentById("developer")?.name ?? "Developer"}</text>
+                <text class="station-role" x="600" y="260">{agentById("developer")?.role ?? "Python-разработчик"}</text>
               </g>
 
               <!-- Стол ревьюера -->
-              <g class="station state-review" class:selected={selectedAgentId === "reviewer"} class:is-hidden={!isVisible("reviewer")} data-agent="reviewer" data-state="review" tabindex="0" role="button" aria-label="Рабочее место ревьюера Sam Rivera" aria-pressed={selectedAgentId === "reviewer"} onclick={() => selectAgent("reviewer")} onkeydown={(event) => handleStationKeydown(event, "reviewer")}>
+              <g class="station" class:state-working={getAgentState("reviewer") === "working"} class:state-review={getAgentState("reviewer") === "review"} class:state-idle={getAgentState("reviewer") === "idle"} class:selected={selectedAgentId === "reviewer"} class:is-hidden={!isVisible("reviewer")} data-agent="reviewer" data-state={getAgentState("reviewer")} tabindex="0" role="button" aria-label={"Рабочее место ревьюера: " + (agentById("reviewer")?.name ?? "reviewer")} aria-pressed={selectedAgentId === "reviewer"} onclick={() => selectAgent("reviewer")} onkeydown={(event) => handleStationKeydown(event, "reviewer")}>
                 <rect class="desk-top" x="708" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="763" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="768" y="135" width="54" height="26" rx="2" fill="#dfc89e"/>
@@ -251,14 +321,14 @@
                 <circle class="avatar-ring" cx="795" cy="211" r="14"/>
                 <circle class="avatar-face" cx="795" cy="207" r="5"/>
                 <path class="avatar-body" d="M785 217q10-13 20 0v3h-20z" fill="#ae844d"/>
-                <text class="avatar-initials" x="795" y="232">SR</text>
+                <text class="avatar-initials" x="795" y="232">{agentById("reviewer")?.initials ?? "RV"}</text>
                 <circle class="station-dot" cx="870" cy="129" r="5"/>
-                <text class="station-name" x="795" y="246">Sam Rivera</text>
-                <text class="station-role" x="795" y="260">Code reviewer</text>
+                <text class="station-name" x="795" y="246">{agentById("reviewer")?.name ?? "Reviewer"}</text>
+                <text class="station-role" x="795" y="260">{agentById("reviewer")?.role ?? "Code Reviewer"}</text>
               </g>
 
               <!-- Стол тестировщика -->
-              <g class="station state-working" class:selected={selectedAgentId === "tester"} class:is-hidden={!isVisible("tester")} data-agent="tester" data-state="working" tabindex="0" role="button" aria-label="Рабочее место тестировщика Nika Petrov" aria-pressed={selectedAgentId === "tester"} onclick={() => selectAgent("tester")} onkeydown={(event) => handleStationKeydown(event, "tester")}>
+              <g class="station" class:state-working={getAgentState("tester") === "working"} class:state-review={getAgentState("tester") === "review"} class:state-idle={getAgentState("tester") === "idle"} class:selected={selectedAgentId === "tester"} class:is-hidden={!isVisible("tester")} data-agent="tester" data-state={getAgentState("tester")} tabindex="0" role="button" aria-label={"Рабочее место тестировщика: " + (agentById("tester")?.name ?? "tester")} aria-pressed={selectedAgentId === "tester"} onclick={() => selectAgent("tester")} onkeydown={(event) => handleStationKeydown(event, "tester")}>
                 <rect class="desk-top" x="410" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="465" y="327" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="470" y="332" width="54" height="26" rx="2" fill="#b5c5df"/>
@@ -269,14 +339,14 @@
                 <circle class="avatar-ring" cx="497" cy="408" r="14"/>
                 <circle class="avatar-face" cx="497" cy="404" r="5"/>
                 <path class="avatar-body" d="M487 414q10-13 20 0v3h-20z" fill="#5b7ea9"/>
-                <text class="avatar-initials" x="497" y="429">NP</text>
+                <text class="avatar-initials" x="497" y="429">{agentById("tester")?.initials ?? "QA"}</text>
                 <circle class="station-dot" cx="572" cy="326" r="5"/>
-                <text class="station-name" x="497" y="443">Nika Petrov</text>
-                <text class="station-role" x="497" y="457">Тестировщик</text>
+                <text class="station-name" x="497" y="443">{agentById("tester")?.name ?? "QA Engineer"}</text>
+                <text class="station-role" x="497" y="457">{agentById("tester")?.role ?? "Тестировщик"}</text>
               </g>
 
               <!-- Стол менеджера релизов -->
-              <g class="station state-idle" class:selected={selectedAgentId === "release"} class:is-hidden={!isVisible("release")} data-agent="release" data-state="idle" tabindex="0" role="button" aria-label="Рабочее место координатора релизов Jordan Lee" aria-pressed={selectedAgentId === "release"} onclick={() => selectAgent("release")} onkeydown={(event) => handleStationKeydown(event, "release")}>
+              <g class="station" class:state-working={getAgentState("release") === "working"} class:state-review={getAgentState("release") === "review"} class:state-idle={getAgentState("release") === "idle"} class:selected={selectedAgentId === "release"} class:is-hidden={!isVisible("release")} data-agent="release" data-state={getAgentState("release")} tabindex="0" role="button" aria-label={"Рабочее место координатора: " + (agentById("release")?.name ?? "release")} aria-pressed={selectedAgentId === "release"} onclick={() => selectAgent("release")} onkeydown={(event) => handleStationKeydown(event, "release")}>
                 <rect class="desk-top" x="605" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="660" y="327" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="665" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
@@ -287,10 +357,10 @@
                 <circle class="avatar-ring" cx="692" cy="408" r="14"/>
                 <circle class="avatar-face" cx="692" cy="404" r="5"/>
                 <path class="avatar-body" d="M682 414q10-13 20 0v3h-20z" fill="#927e64"/>
-                <text class="avatar-initials" x="692" y="429">JL</text>
+                <text class="avatar-initials" x="692" y="429">{agentById("release")?.initials ?? "RM"}</text>
                 <circle class="station-dot" cx="767" cy="326" r="5"/>
-                <text class="station-name" x="692" y="443">Jordan Lee</text>
-                <text class="station-role" x="692" y="457">Координатор релизов</text>
+                <text class="station-name" x="692" y="443">{agentById("release")?.name ?? "Release Manager"}</text>
+                <text class="station-role" x="692" y="457">{agentById("release")?.role ?? "Координатор релизов"}</text>
               </g>
 
               <!-- Небольшая зона отдыха -->
@@ -354,25 +424,35 @@
 
     <section class="panel activity-panel" aria-labelledby="activity-title">
       <div class="panel-heading">
-        <div><h2 id="activity-title">Пример активности</h2><p>Демонстрационные события команды</p></div>
-        <span class="team-count">03</span>
+        <div><h2 id="activity-title">Активность команды</h2><p>События Celery и DSH</p></div>
+        <span class="team-count">{events.length.toString().padStart(2, "0")}</span>
       </div>
       <div class="activity-list">
-        {#each events as event}
-          <article class="activity-item">
-            <span class="activity-marker"></span>
-            <div><p><strong>{event.agent}</strong> {event.text}</p><small>{event.time}</small></div>
-          </article>
-        {/each}
+        {#if events.length}
+          {#each events as event (event.id)}
+            <article class="activity-item">
+              <span class="activity-marker"></span>
+              <div><p><strong>{event.agent}</strong> {event.message}</p><small>{formatEventTime(event.created_at)}</small></div>
+            </article>
+          {/each}
+        {:else}
+          <p class="empty-events">Событий пока нет.</p>
+        {/if}
       </div>
     </section>
   </aside>
 </div>
 
-<div class="demo-notice">
-  <strong>Демонстрационный макет.</strong>
-  Сотрудники, статусы, задачи и события пока заданы в коде. После появления моделей
-  workflow план будет получать реальные состояния из Django API и обновляться через WebSocket.
+<div class="connection-notice" class:disconnected={!isConnected} aria-live="polite">
+  {#if loadError}
+    <strong>Не удалось обновить офис.</strong> {loadError}
+  {:else if isLoading && agents.length === 0}
+    <strong>Загрузка сотрудников и workflow…</strong>
+  {:else if isConnected}
+    <strong>Данные актуальны.</strong> Состояния сотрудников поступают из Django, уведомления — через WebSocket.
+  {:else}
+    <strong>Нет WebSocket-соединения.</strong> Офис повторит подключение автоматически.
+  {/if}
 </div>
 
 <style>
@@ -472,7 +552,13 @@
   .activity-item p strong { color: #54665a; font-weight: 650; }
   .activity-item small { display: block; margin-top: 4px; color: #a2aca4; font-size: 9px; }
 
-  .demo-notice { margin-top: 15px; padding: 12px 15px; border: 1px solid #eee4cb; border-radius: 9px; color: #8a7652; background: #fbf7ec; font-size: 11px; line-height: 1.55; }
+  .live-badge { color: #2d7955; background: #edf7ef; }
+  .live-badge i { background: #58a879; }
+  .live-badge.disconnected { color: #8a7652; background: #fbf7ec; }
+  .live-badge.disconnected i { background: #d7a34e; }
+  .connection-notice { margin-top: 15px; padding: 12px 15px; border: 1px solid #dcebdd; border-radius: 9px; color: #52765a; background: #f2f8f1; font-size: 11px; line-height: 1.55; }
+  .connection-notice.disconnected { border-color: #eee4cb; color: #8a7652; background: #fbf7ec; }
+  .empty-events { color: #98a39b; font-size: 10px; }
 
   @media (max-width: 1120px) {
     .office-layout { grid-template-columns: minmax(0, 1.4fr) minmax(260px, .9fr); }

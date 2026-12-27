@@ -1,0 +1,76 @@
+"""Read-only API projection used by the live office page."""
+
+from agents.models import AgentProfile
+from django.db.models import Prefetch
+from django.http import JsonResponse
+from django.views.decorators.http import require_GET
+
+from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
+from workflows.models import WorkflowEvent, WorkflowStep
+
+
+def _serialize_agent(agent: AgentProfile) -> dict:
+    step = agent.active_steps[0] if agent.active_steps else None
+    if step is None:
+        state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
+    elif step.status == WorkflowStep.Status.REVIEW:
+        state, status = "review", "На ревью"
+        task = step.last_message or step.title
+    elif step.status == WorkflowStep.Status.WAITING:
+        state, status = "idle", "Ожидает подтверждения"
+        task = step.last_message or step.title
+    else:
+        state = "working"
+        status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
+        task = step.last_message or step.title
+
+    return {
+        "id": agent.slug,
+        "name": agent.name,
+        "initials": agent.initials,
+        "role": agent.role,
+        "state": state,
+        "status": status,
+        "task": task,
+        "run_id": str(step.run_id) if step else None,
+        "step_id": str(step.pk) if step else None,
+    }
+
+
+@require_GET
+def office_summary(request):
+    """Return persisted employees, active workflow assignments, and recent events."""
+    active_steps = (
+        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
+        .select_related("run")
+        .order_by("-updated_at", "-created_at")
+    )
+    profiles = AgentProfile.objects.filter(is_active=True).prefetch_related(
+        Prefetch("steps", queryset=active_steps, to_attr="active_steps")
+    )
+    agents = [_serialize_agent(agent) for agent in profiles]
+
+    working_count = sum(agent["state"] == "working" for agent in agents)
+    review_count = sum(agent["state"] == "review" for agent in agents)
+    events = [
+        {
+            "id": str(event.pk),
+            "agent": event.step.agent.name,
+            "message": event.message or EVENT_MESSAGES.get(event.event_type, event.event_type),
+            "created_at": event.created_at.isoformat(),
+        }
+        for event in WorkflowEvent.objects.select_related("step__agent")[:10]
+    ]
+
+    return JsonResponse(
+        {
+            "agents": agents,
+            "events": events,
+            "counts": {
+                "total": len(agents),
+                "working": working_count,
+                "review": review_count,
+                "idle": len(agents) - working_count - review_count,
+            },
+        }
+    )
