@@ -85,8 +85,7 @@ def _update_run_status(run: WorkflowRun) -> None:
     elif all(value in TERMINAL_STEP_STATUSES for value in statuses):
         status = WorkflowRun.Status.CANCELLED
     elif any(
-        value in (WorkflowStep.Status.REVIEW, WorkflowStep.Status.WAITING)
-        for value in statuses
+        value in (WorkflowStep.Status.REVIEW, WorkflowStep.Status.WAITING) for value in statuses
     ):
         status = WorkflowRun.Status.WAITING
     elif WorkflowStep.Status.RUNNING in statuses:
