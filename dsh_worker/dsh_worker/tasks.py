@@ -78,6 +78,11 @@ def _write_state(state_file: Path, state: dict[str, Any]) -> None:
             os.unlink(temporary_path)
 
 
+def _has_saved_dsh_data(dsh_home: Path) -> bool:
+    """Return whether a DSH home contains data that must not be overwritten."""
+    return dsh_home.exists() and any(dsh_home.iterdir())
+
+
 def _prepare_repository(
     repository_url: str,
     base_branch: str,
@@ -260,6 +265,7 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 event_id=f"{task_id}:started",
             )
             state = _read_state(state_file)
+            has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
             _prepare_repository(
                 repository_url,
                 base_branch,
@@ -268,6 +274,10 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 branch_name,
             )
             dsh_home.mkdir(parents=True, exist_ok=True)
+            if state["status"] == "new" and has_saved_dsh_data:
+                raise RuntimeError(
+                    "DSH_HOME contains session data but the workspace recovery state is missing"
+                )
 
             if state["status"] == "new":
                 _write_state(state_file, {"status": "running", "session_id": session_id})
