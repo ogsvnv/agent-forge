@@ -176,3 +176,11 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
 def test_celery_task_has_graceful_and_hard_time_limits():
     assert execute_workflow_step.soft_time_limit == SOFT_TIME_LIMIT_SECONDS
     assert execute_workflow_step.time_limit == HARD_TIME_LIMIT_SECONDS
+
+
+def test_non_object_execution_state_fails_closed(tmp_path):
+    state_file = tmp_path / "execution.json"
+    state_file.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="Unsupported workflow recovery state"):
+        _read_state(state_file)
