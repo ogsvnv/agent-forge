@@ -67,7 +67,7 @@ def session_status(request):
 
 @csrf_protect
 @require_POST
-def initial_admin_setup(request):
+def initial_admin_setup(request):  # noqa: PLR0911
     """Create and sign in the first and only bootstrap administrator."""
     if User.objects.exists():
         return JsonResponse(
@@ -168,7 +168,7 @@ def sign_out(request):
 
 @api_admin_required
 @require_http_methods(["GET", "POST"])
-def user_list_create(request):
+def user_list_create(request):  # noqa: PLR0911
     """List accounts or create a regular account (admin promotion is explicit)."""
     if request.method == "GET":
         users = User.objects.order_by("-is_superuser", "username")
@@ -216,7 +216,7 @@ def user_list_create(request):
 
 @api_admin_required
 @require_http_methods(["PATCH"])
-def user_detail(request, user_id):
+def user_detail(request, user_id):  # noqa: PLR0911, PLR0912
     """Update profile fields, activation or administrator privileges."""
     payload = _read_json(request)
     if payload is None:

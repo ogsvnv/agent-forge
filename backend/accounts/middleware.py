@@ -1,5 +1,8 @@
 """Audit successful state-changing requests without storing request bodies."""
 
+from contextlib import suppress
+from http import HTTPStatus
+
 from django.db import DatabaseError
 
 from accounts.models import AuditLog
@@ -23,10 +26,10 @@ class AuditMiddleware:
             and request.method in self.WRITE_METHODS
             and (path.startswith("/api/v1/") or path.startswith("/admin/"))
             and not path.startswith("/api/v1/auth/")
-            and response.status_code < 400
+            and response.status_code < HTTPStatus.BAD_REQUEST
         )
         if should_audit:
-            try:
+            with suppress(DatabaseError, ValueError):
                 AuditLog.objects.create(
                     actor=user,
                     action="http.mutation",
@@ -36,7 +39,4 @@ class AuditMiddleware:
                     ip_address=request.META.get("REMOTE_ADDR") or None,
                     user_agent=request.META.get("HTTP_USER_AGENT", "")[:512],
                 )
-            except (DatabaseError, ValueError):
-                # Logging failures must not turn a successful user action into an error.
-                pass
         return response

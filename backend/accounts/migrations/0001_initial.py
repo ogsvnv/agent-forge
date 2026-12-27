@@ -48,15 +48,30 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("action", models.CharField(max_length=64, verbose_name="Действие")),
-                ("target_type", models.CharField(blank=True, max_length=100, verbose_name="Тип объекта")),
-                ("target_id", models.CharField(blank=True, max_length=100, verbose_name="Объект")),
-                ("message", models.CharField(blank=True, max_length=255, verbose_name="Описание")),
+                (
+                    "target_type",
+                    models.CharField(blank=True, max_length=100, verbose_name="Тип объекта"),
+                ),
+                (
+                    "target_id",
+                    models.CharField(blank=True, max_length=100, verbose_name="Объект"),
+                ),
+                (
+                    "message",
+                    models.CharField(blank=True, max_length=255, verbose_name="Описание"),
+                ),
                 (
                     "ip_address",
                     models.GenericIPAddressField(blank=True, null=True, verbose_name="IP-адрес"),
                 ),
-                ("user_agent", models.CharField(blank=True, max_length=512, verbose_name="Браузер")),
-                ("created_at", models.DateTimeField(auto_now_add=True, verbose_name="Дата и время")),
+                (
+                    "user_agent",
+                    models.CharField(blank=True, max_length=512, verbose_name="Браузер"),
+                ),
+                (
+                    "created_at",
+                    models.DateTimeField(auto_now_add=True, verbose_name="Дата и время"),
+                ),
                 (
                     "actor",
                     models.ForeignKey(
