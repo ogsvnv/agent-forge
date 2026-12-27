@@ -39,8 +39,7 @@ def main() -> None:
             stdout=subprocess.DEVNULL,
         )
         os.environ["GIT_SSH_COMMAND"] = (
-            f"ssh -o UserKnownHostsFile={known_hosts} "
-            "-o StrictHostKeyChecking=yes"
+            f"ssh -o UserKnownHostsFile={known_hosts} -o StrictHostKeyChecking=yes"
         )
     else:
         print("GITHUB_SSH_PRIVATE_KEY is empty; Git operations will fail.", file=sys.stderr)
