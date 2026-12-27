@@ -124,6 +124,44 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
     )
 
 
+def test_dsh_uses_full_sdk_profile_and_default_permission_mode(tmp_path, monkeypatch):
+    harness_options = {}
+
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            harness_options.update(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, prompt, session_id):
+            return SimpleNamespace(finish_reason="completed", final_response="done")
+
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
+    monkeypatch.delenv("DSH_PERMISSION_MODE", raising=False)
+    monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
+
+    result = tasks._run_dsh(
+        dsh_home=tmp_path / "dsh-home",
+        repository=tmp_path / "repository",
+        session_id="workflow-step-1",
+        prompt="Implement the task",
+        resume=False,
+        model=None,
+        provider=None,
+        base_url=None,
+        max_tokens=None,
+        reasoning_effort=None,
+    )
+
+    assert result == "done"
+    assert harness_options["profile"] == "sdk"
+    assert tasks.os.environ["DSH_PERMISSION_MODE"] == "danger-full-access"
+
+
 def test_dsh_max_tokens_is_not_treated_as_success(tmp_path, monkeypatch):
     class FakeHarness:
         def __init__(self, **kwargs):
@@ -171,10 +209,12 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def resume_session(self, session_id):
+        def resume_session(self, session_id, options):
             assert session_id == "workflow-step-1"
+            assert options == {"permission_mode": "workspace-write"}
             return FakeSession()
 
+    monkeypatch.setenv("DSH_PERMISSION_MODE", "workspace-write")
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
     assert tasks._run_dsh(
