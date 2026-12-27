@@ -8,7 +8,7 @@
   const navigation = [
     { href: "/", label: "Обзор", icon: "⌂" },
     { href: "/office", label: "Офис", icon: "▦" },
-    { href: "#projects", label: "Проекты", icon: "◫" },
+    { href: "/projects", label: "Проекты", icon: "◫" },
     { href: "#tasks", label: "Задачи", icon: "↗" },
     { href: "#team", label: "Команда", icon: "♧" }
   ];
@@ -35,7 +35,7 @@
     <div class="nav-caption">WORKSPACE</div>
     <nav aria-label="Основная навигация">
       {#each navigation as item}
-        <a class={{ active: page.url.pathname === item.href }} href={item.href}>
+        <a class={{ active: page.url.pathname === item.href || (item.href === "/projects" && page.url.pathname.startsWith("/projects/")) }} href={item.href}>
           <span class="nav-icon">{item.icon}</span>
           <span>{item.label}</span>
         </a>

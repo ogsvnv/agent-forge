@@ -4,11 +4,16 @@
 
 ## Источники данных
 
-- Профили AI-сотрудников хранятся в модели AgentProfile. Первая миграция создаёт пять ролей: Architect, Developer, Reviewer, QA Engineer и Release Manager. Состав, имена, роли и активность редактируются через Django Admin.
+- Профили AI-сотрудников хранятся в модели AgentProfile. Миграции создают шесть ролей: Project Manager, Architect, Developer, Reviewer, QA Engineer и Release Manager. Состав, имена, роли и активность редактируются через Django Admin.
+- Project и ProjectStage хранят проекты и восемь этапов управления в PostgreSQL. При создании проекта автоматически создаются этапы с ответственными сотрудниками; их статусы и сообщения редактируются в Django Admin.
 - WorkflowRun хранит запуск процесса, WorkflowStep — назначенный сотруднику этап, WorkflowEvent — неизменяемую историю событий.
 - PostgreSQL является источником состояния. Redis используется только как broker Celery и транспорт Django Channels.
 
 ## API и обновления
+
+- GET /api/v1/projects/ возвращает список проектов и агрегированный прогресс; GET /api/v1/projects/<project UUID>/ возвращает проект и восемь этапов.
+- Нажатие на рабочее место Project Manager открывает `/projects`; выбор проекта открывает `/projects/<UUID>`.
+- На текущем этапе статусы этапов проекта обновляются через Django Admin. Автоматическая связь этапов проекта с диспетчером полного workflow появится отдельно.
 
 - GET /api/v1/office/ возвращает профили, активные назначения, счётчики и последние события.
 - WebSocket /ws/office/ отправляет office.changed после сохранения нового события.

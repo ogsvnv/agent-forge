@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "health.apps.HealthConfig",
     "agents.apps.AgentsConfig",
     "workflows.apps.WorkflowsConfig",
+    "projects.apps.ProjectsConfig",
 ]
 
 MIDDLEWARE = [
