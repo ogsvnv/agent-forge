@@ -47,9 +47,7 @@ class ProjectApiTests(TestCase):
         project.stages.filter(number=1).update(status=ProjectStage.Status.COMPLETED)
         project.stages.filter(number=2).update(status=ProjectStage.Status.IN_PROGRESS)
 
-        response = self.client.get(
-            reverse("project-detail", kwargs={"project_id": project.pk})
-        )
+        response = self.client.get(reverse("project-detail", kwargs={"project_id": project.pk}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["project"]
