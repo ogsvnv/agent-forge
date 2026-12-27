@@ -61,8 +61,8 @@ def execute_workflow_step(  # noqa: PLR0913
         raise ValueError("Invalid base_branch")
     if not prompt.strip():
         raise ValueError("prompt must not be empty")
-    if not os.environ.get("GITHUB_SSH_PRIVATE_KEY", "").strip():
-        raise RuntimeError("GITHUB_SSH_PRIVATE_KEY is required for repository access")
+    if not os.environ.get("SSH_AUTH_SOCK"):
+        raise RuntimeError("GitHub SSH authentication is not configured")
 
     task_id = str(self.request.id or uuid.uuid4())
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
