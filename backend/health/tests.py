@@ -1,5 +1,6 @@
 """Tests for the backend health endpoint."""
 
+from http import HTTPStatus
 from unittest.mock import patch
 
 import redis
@@ -16,7 +17,7 @@ class HealthcheckTests(TestCase):
 
         response = self.client.get(reverse("health"))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertEqual(response.json()["status"], "ok")
         self.assertTrue(all(response.json()["components"].values()))
 
@@ -26,6 +27,6 @@ class HealthcheckTests(TestCase):
 
         response = self.client.get(reverse("health"))
 
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.status_code, HTTPStatus.SERVICE_UNAVAILABLE)
         self.assertEqual(response.json()["status"], "degraded")
         self.assertFalse(response.json()["components"]["redis"])
