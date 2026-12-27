@@ -59,9 +59,7 @@ class Orchestrator:
             if not review.passed:
                 feedback = f"Review failed:\n{review.text}"
                 continue
-            tests = self._run(
-                "tester", f"{context}\n\nImplementation report:\n{development.text}"
-            )
+            tests = self._run("tester", f"{context}\n\nImplementation report:\n{development.text}")
             if not tests.passed:
                 feedback = f"Tests failed:\n{tests.text}"
                 continue
