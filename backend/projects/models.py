@@ -4,7 +4,6 @@ import uuid
 
 from agents.models import AgentProfile
 from django.db import models
-from django.db.transaction import atomic
 
 
 DEFAULT_PROJECT_STAGES = (
@@ -94,8 +93,10 @@ class Project(models.Model):
         return self.name
 
     def save(self, *args, **kwargs) -> None:
+        from django.db import transaction  # noqa: PLC0415
+
         is_new = self._state.adding
-        with atomic():
+        with transaction.atomic():
             super().save(*args, **kwargs)
             if is_new:
                 agents = {
