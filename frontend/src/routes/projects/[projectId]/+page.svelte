@@ -104,7 +104,11 @@
       {#if project.repository_url}
         <div>
           <span class="label">GITHUB REPOSITORY</span>
-          <a class="repository" href={project.repository_url.startsWith("https://") ? project.repository_url : undefined} target="_blank" rel="noreferrer">{project.repository_url}</a>
+          {#if project.repository_url.startsWith("https://")}
+            <a class="repository" href={project.repository_url} target="_blank" rel="noreferrer">{project.repository_url}</a>
+          {:else}
+            <span class="repository">{project.repository_url}</span>
+          {/if}
         </div>
       {/if}
       <div>
