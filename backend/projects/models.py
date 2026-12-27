@@ -2,7 +2,6 @@
 
 import uuid
 
-from agents.models import AgentProfile
 from django.db import models, transaction
 
 
@@ -93,6 +92,8 @@ class Project(models.Model):
         return self.name
 
     def save(self, *args, **kwargs) -> None:
+        from agents.models import AgentProfile
+
         is_new = self._state.adding
         with transaction.atomic():
             super().save(*args, **kwargs)
@@ -132,7 +133,7 @@ class ProjectStage(models.Model):
     title = models.CharField(max_length=160)
     description = models.TextField(blank=True)
     responsible_agent = models.ForeignKey(
-        AgentProfile,
+        "agents.AgentProfile",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
