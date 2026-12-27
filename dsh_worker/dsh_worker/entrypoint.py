@@ -39,7 +39,7 @@ def main() -> None:
             stdout=subprocess.DEVNULL,
         )
         os.environ["GIT_SSH_COMMAND"] = (
-            f"ssh -o IdentitiesOnly=yes -o UserKnownHostsFile={known_hosts} "
+            f"ssh -o UserKnownHostsFile={known_hosts} "
             "-o StrictHostKeyChecking=yes"
         )
     else:
