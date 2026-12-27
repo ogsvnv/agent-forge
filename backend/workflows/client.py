@@ -28,7 +28,7 @@ def report_dsh_event(
     return result.id
 
 
-def enqueue_dsh_execution(
+def enqueue_dsh_execution(  # noqa: PLR0913
     *,
     step_id: str,
     repository_url: str,
