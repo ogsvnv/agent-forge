@@ -9,9 +9,9 @@
     };
   };
 
-  let health: HealthResponse | null = null;
-  let apiState = "Проверяем";
-  let realtimeState = "Подключение";
+  let health: HealthResponse | null = $state(null);
+  let apiState = $state("Проверяем");
+  let realtimeState = $state("Подключение");
 
   onMount(() => {
     let socket: WebSocket | null = null;
@@ -80,14 +80,14 @@
   <article class="panel status-card">
     <div class="status-card-head">
       <span>Django API</span>
-      <span class:ok={apiState === "Работает"} class="status-state">{apiState}</span>
+      <span class={{ "status-state": true, ok: apiState === "Работает" }}>{apiState}</span>
     </div>
     <strong>{apiState === "Работает" ? "Online" : apiState}</strong>
   </article>
   <article class="panel status-card">
     <div class="status-card-head">
       <span>PostgreSQL</span>
-      <span class:ok={health?.components.database} class="status-state">
+      <span class={{ "status-state": true, ok: health?.components.database ?? false }}>
         {health ? (health.components.database ? "Доступна" : "Ошибка") : "Проверяем"}
       </span>
     </div>
@@ -96,7 +96,7 @@
   <article class="panel status-card">
     <div class="status-card-head">
       <span>Redis / WebSocket</span>
-      <span class:ok={health?.components.redis && realtimeState === "Подключён"} class="status-state">
+      <span class={{ "status-state": true, ok: Boolean(health?.components.redis && realtimeState === "Подключён") }}>
         {health?.components.redis ? realtimeState : "Недоступен"}
       </span>
     </div>
