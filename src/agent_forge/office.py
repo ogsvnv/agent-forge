@@ -1,6 +1,7 @@
 """Serve the Agent Forge office dashboard with the Python standard library."""
 
 import argparse
+from contextlib import suppress
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -46,14 +47,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer((args.host, args.port), OfficeRequestHandler)
-    print(f"Agent Forge Office: http://{args.host}:{args.port}", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    with ThreadingHTTPServer((args.host, args.port), OfficeRequestHandler) as server:
+        print(f"Agent Forge Office: http://{args.host}:{args.port}", flush=True)
+        with suppress(KeyboardInterrupt):
+            server.serve_forever()
 
 
 if __name__ == "__main__":

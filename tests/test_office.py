@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.error import HTTPError
@@ -9,7 +10,7 @@ from agent_forge.office import OfficeRequestHandler
 
 
 @pytest.fixture
-def office_server():
+def office_server() -> Iterator[str]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), OfficeRequestHandler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -22,10 +23,11 @@ def office_server():
 def test_office_page_is_served(office_server: str) -> None:
     with urlopen(office_server, timeout=2) as response:
         content = response.read().decode("utf-8")
+        assert response.status == 200
 
-    assert response.status == 200
     assert "План помещения" in content
     assert "демонстрационный макет" in content.lower()
+    assert content.count('class="station state-') == 5
 
 
 def test_health_check(office_server: str) -> None:
