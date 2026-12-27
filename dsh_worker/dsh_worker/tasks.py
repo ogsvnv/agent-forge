@@ -172,7 +172,7 @@ def _run_dsh(  # noqa: PLR0913
         if resume:
             session = harness.resume_session(session_id)
             result = session.run(
-                "Continue the previously interrupted task and finish the requested changes."
+                "Inspect the existing changes and session history, then finish only remaining parts of the original task. Do not repeat completed actions."
             )
         else:
             result = harness.run(prompt, session_id=session_id)
@@ -265,6 +265,8 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 event_id=f"{task_id}:started",
             )
             state = _read_state(state_file)
+            if state["status"] != "new" and state.get("session_id") != session_id:
+                raise RuntimeError("Recovery state references a different DSH session")
             has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
             _prepare_repository(
                 repository_url,
