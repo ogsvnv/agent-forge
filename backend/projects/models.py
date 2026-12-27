@@ -1,9 +1,10 @@
+# ruff: noqa: I001
 """Persistent projects and their eight management stages."""
 
 import uuid
 
 from agents.models import AgentProfile
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 
 
@@ -94,8 +95,6 @@ class Project(models.Model):
         return self.name
 
     def save(self, *args, **kwargs) -> None:
-        from django.db import transaction  # noqa: PLC0415
-
         is_new = self._state.adding
         with transaction.atomic():
             super().save(*args, **kwargs)
