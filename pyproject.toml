@@ -25,6 +25,7 @@ dependencies = []
 
 [project.scripts]
 agent-forge = "agent_forge.cli:main"
+agent-forge-office = "agent_forge.office:main"
 
 [project.urls]
 Homepage = "https://github.com/ogsvnv/agent-forge"
@@ -47,6 +48,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_forge"]
+artifacts = ["src/agent_forge/office.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

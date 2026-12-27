@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17241e">
+  <title>Agent Forge — Офис разработки</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #202b25;
+      --muted: #7b8780;
+      --line: #e8ece7;
+      --panel: #ffffff;
+      --canvas: #f3f5f2;
+      --green: #27765a;
+      --green-soft: #eaf4ee;
+      --sidebar: #17241e;
+      --sidebar-muted: #9aa9a0;
+      --amber: #b57b30;
+      --blue: #547db7;
+      --violet: #8372bc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, a { font: inherit; }
+    button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+      outline: 3px solid #8dc7aa;
+      outline-offset: 3px;
+    }
+    .app { min-height: 100vh; }
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 5;
+      display: flex;
+      width: 238px;
+      flex-direction: column;
+      padding: 25px 16px 18px;
+      background: var(--sidebar);
+      color: #f4f7f4;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 9px 27px; }
+    .brand-mark {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border: 1px solid #426b56;
+      border-radius: 12px;
+      background: linear-gradient(145deg, #2e8060, #204a38);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -.8px;
+    }
+    .brand-name { font-size: 15px; font-weight: 750; letter-spacing: -.4px; }
+    .brand-caption { margin-top: 3px; color: #91a198; font-size: 10px; letter-spacing: 1.35px; text-transform: uppercase; }
+    .workspace-label { padding: 0 11px 9px; color: #84948a; font-size: 9px; font-weight: 750; letter-spacing: 1.5px; text-transform: uppercase; }
+    .nav { display: grid; gap: 5px; }
+    .nav a {
+      display: flex;
+      min-height: 43px;
+      align-items: center;
+      gap: 12px;
+      padding: 0 12px;
+      border-radius: 9px;
+      color: var(--sidebar-muted);
+      font-size: 12px;
+      font-weight: 550;
+      text-decoration: none;
+      transition: background .18s ease, color .18s ease;
+    }
+    .nav a:hover { background: #22362b; color: #fff; }
+    .nav a.active { background: #294c39; color: #fff; box-shadow: inset 2px 0 #77c49a; }
+    .nav-icon { display: inline-grid; width: 17px; place-items: center; color: currentColor; font-size: 16px; }
+    .nav-badge { margin-left: auto; padding: 3px 6px; border-radius: 10px; background: #3a5a47; color: #cbe8d5; font-size: 9px; }
+    .sidebar-spacer { flex: 1; }
+    .runtime-card { margin: 14px 5px 17px; padding: 13px; border: 1px solid #31463a; border-radius: 11px; background: #1d3026; }
+    .runtime-top { display: flex; align-items: center; gap: 8px; color: #dce9df; font-size: 11px; font-weight: 650; }
+    .pulse { width: 7px; height: 7px; border-radius: 50%; background: #70c995; box-shadow: 0 0 0 4px #70c99520; }
+    .runtime-caption { margin: 8px 0 0 15px; color: #94a69b; font-size: 10px; line-height: 1.45; }
+    .profile { display: flex; align-items: center; gap: 10px; padding: 14px 7px 0; border-top: 1px solid #2b3b32; }
+    .profile-avatar { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; background: #d8e7dc; color: #315c43; font-size: 11px; font-weight: 800; }
+    .profile-name { color: #f1f5f1; font-size: 11px; font-weight: 650; }
+    .profile-role { margin-top: 3px; color: #8fa095; font-size: 10px; }
+    .main { min-height: 100vh; margin-left: 238px; padding: 0 34px 36px; }
+    .topbar { display: flex; min-height: 66px; align-items: center; justify-content: space-between; border-bottom: 1px solid #e6ebe6; }
+    .breadcrumb { color: #89948d; font-size: 10px; font-weight: 650; letter-spacing: 1.1px; text-transform: uppercase; }
+    .topbar-right { display: flex; align-items: center; gap: 17px; }
+    .demo-pill { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid #eadfc9; border-radius: 99px; background: #fbf6eb; color: #9a6c2d; font-size: 9px; font-weight: 750; letter-spacing: .65px; text-transform: uppercase; }
+    .demo-pill::before { width: 6px; height: 6px; border-radius: 50%; background: #d29b4d; content: ""; }
+    .topbar-date { color: #8a958e; font-size: 10px; }
+    .hero { display: flex; align-items: end; justify-content: space-between; gap: 20px; padding: 29px 0 22px; }
+    .eyebrow { margin-bottom: 8px; color: var(--green); font-size: 9px; font-weight: 800; letter-spacing: 1.7px; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(25px, 3vw, 33px); font-weight: 720; letter-spacing: -1.3px; }
+    .hero p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+    .hero-note { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; color: #7d8981; font-size: 10px; white-space: nowrap; }
+    .hero-note strong { color: #42584a; font-weight: 700; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 18px; }
+    .metric { display: flex; min-height: 92px; align-items: center; gap: 13px; padding: 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
+    .metric-icon { display: grid; width: 37px; height: 37px; flex: 0 0 auto; place-items: center; border-radius: 11px; background: #edf4ef; color: var(--green); font-size: 16px; }
+    .metric:nth-child(2) .metric-icon { background: #f0eef8; color: var(--violet); }
+    .metric:nth-child(3) .metric-icon { background: #fbf3e7; color: var(--amber); }
+    .metric:nth-child(4) .metric-icon { background: #edf2fa; color: var(--blue); }
+    .metric-value { font-size: 22px; font-weight: 750; letter-spacing: -.8px; line-height: 1; }
+    .metric-label { margin-top: 6px; color: #7d8982; font-size: 10px; }
+    .content-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(275px, .8fr); align-items: start; gap: 17px; }
+    .panel { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+    .panel-head { display: flex; min-height: 64px; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 17px; border-bottom: 1px solid #edf0ed; }
+    .panel-title { font-size: 13px; font-weight: 730; letter-spacing: -.2px; }
+    .panel-subtitle { margin-top: 4px; color: #929d95; font-size: 10px; }
+    .map-tools { display: flex; align-items: center; gap: 5px; }
+    .tool-button { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid #e7ece7; border-radius: 8px; background: #fff; color: #66746b; cursor: pointer; }
+    .tool-button:hover { background: #f3f7f4; }
+    .zoom-label { width: 39px; color: #7a867e; font-size: 9px; text-align: center; }
+    .filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 11px 16px; border-bottom: 1px solid #f0f2ef; }
+    .filter-label { margin-right: 5px; color: #95a097; font-size: 9px; }
+    .filter-button { padding: 6px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #7d8981; font-size: 9px; cursor: pointer; }
+    .filter-button:hover { background: #f4f6f3; }
+    .filter-button.active { border-color: #dce9df; background: #eff6f0; color: #28694c; font-weight: 700; }
+    .map-viewport { overflow: auto; padding: 11px; background: #fafbf9; }
+    .floor-svg { display: block; width: 100%; min-width: 600px; height: auto; transform-origin: center center; transition: transform .2s ease; }
+    .floor-svg text { font-family: Inter, ui-sans-serif, system-ui, sans-serif; user-select: none; }
+    .room-label { fill: #9aa59d; font-size: 10px; font-weight: 750; letter-spacing: 1.5px; }
+    .room-number { fill: #b1bab3; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+    .station { cursor: pointer; transition: opacity .18s ease; }
+    .station:hover .desk-top, .station.selected .desk-top { stroke: #67a47e; stroke-width: 2.4; }
+    .station.selected .avatar-ring { stroke: #27765a; stroke-width: 3; }
+    .station.is-hidden, .team-row.is-hidden { opacity: .14; pointer-events: none; }
+    .desk-top { fill: #fff; stroke: #dbe2dc; stroke-width: 1.4; }
+    .monitor { fill: #e4ebe6; stroke: #cdd8d0; stroke-width: 1; }
+    .monitor-screen { fill: #9eb9a6; }
+    .keyboard { fill: #eff2ee; stroke: #dce2dc; stroke-width: .8; }
+    .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1; }
+    .avatar-ring { fill: #f5f7f4; stroke: #d6e0d8; stroke-width: 1.5; }
+    .avatar-face { fill: #e3b996; }
+    .avatar-body { fill: #477d60; }
+    .avatar-initials { fill: #fff; font-size: 8px; font-weight: 800; text-anchor: middle; }
+    .station-name { fill: #34443a; font-size: 10px; font-weight: 750; text-anchor: middle; }
+    .station-role { fill: #89958d; font-size: 8px; text-anchor: middle; }
+    .station-dot { stroke: #fff; stroke-width: 2; }
+    .state-working .station-dot { fill: #58a879; }
+    .state-review .station-dot { fill: #d7a34e; }
+    .state-idle .station-dot { fill: #aab4ad; }
+    .map-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px; padding: 12px 16px; border-top: 1px solid #edf0ed; }
+    .legend { display: flex; flex-wrap: wrap; gap: 13px; }
+    .legend-item { display: flex; align-items: center; gap: 6px; color: #7f8b83; font-size: 9px; }
+    .legend-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .legend-dot.green { background: #58a879; }
+    .legend-dot.amber { background: #d7a34e; }
+    .legend-dot.grey { background: #aab4ad; }
+    .map-hint { color: #a0aaa2; font-size: 9px; }
+    .right-column { display: grid; gap: 17px; }
+    .team-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 7px; background: #eff4f0; color: #4c765a; font-size: 9px; font-weight: 750; }
+    .team-list { padding: 3px 15px 10px; }
+    .team-row { display: flex; width: 100%; align-items: center; gap: 10px; padding: 12px 2px; border: 0; border-bottom: 1px solid #f0f2ef; background: transparent; text-align: left; cursor: pointer; }
+    .team-row:last-child { border-bottom: 0; }
+    .team-row:hover .team-name { color: var(--green); }
+    .team-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 11px; background: #e7f0e9; color: #397052; font-size: 10px; font-weight: 800; }
+    .team-row:nth-child(2) .team-avatar { background: #eeeaf8; color: #7565a9; }
+    .team-row:nth-child(3) .team-avatar { background: #f8eee2; color: #a6783b; }
+    .team-row:nth-child(4) .team-avatar { background: #e9eff8; color: #5575a5; }
+    .team-row:nth-child(5) .team-avatar { background: #f1eee9; color: #806c54; }
+    .team-info { min-width: 0; flex: 1; }
+    .team-name { overflow: hidden; color: #354239; font-size: 10px; font-weight: 720; text-overflow: ellipsis; white-space: nowrap; }
+    .team-role { overflow: hidden; margin-top: 4px; color: #939d96; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+    .status { display: inline-flex; align-items: center; gap: 5px; color: #87938b; font-size: 8px; white-space: nowrap; }
+    .status::before { width: 6px; height: 6px; border-radius: 50%; background: #60aa7c; content: ""; }
+    .status.review::before { background: #d7a34e; }
+    .status.idle::before { background: #aab4ad; }
+    .details { margin: 0 14px 14px; padding: 13px; border: 1px solid #e7eee8; border-radius: 10px; background: #f8faf8; }
+    .details-kicker { color: #91a097; font-size: 8px; font-weight: 750; letter-spacing: 1px; text-transform: uppercase; }
+    .details-name { margin-top: 6px; color: #2e4034; font-size: 12px; font-weight: 760; }
+    .details-role { margin-top: 3px; color: #7d8981; font-size: 9px; }
+    .details-task { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e8eee9; color: #56655b; font-size: 10px; line-height: 1.55; }
+    .details-task strong { display: block; margin-bottom: 3px; color: #9aa59d; font-size: 8px; font-weight: 750; letter-spacing: .8px; text-transform: uppercase; }
+    .activity-list { padding: 3px 16px 13px; }
+    .activity-item { display: grid; grid-template-columns: 8px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f0f2ef; }
+    .activity-item:last-child { border-bottom: 0; }
+    .activity-marker { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: #74ad88; box-shadow: 0 0 0 4px #74ad881c; }
+    .activity-item:nth-child(2) .activity-marker { background: #d3a35b; box-shadow: 0 0 0 4px #d3a35b1c; }
+    .activity-item:nth-child(3) .activity-marker { background: #7d91bf; box-shadow: 0 0 0 4px #7d91bf1c; }
+    .activity-text { color: #657269; font-size: 9px; line-height: 1.5; }
+    .activity-text strong { color: #35443a; font-weight: 720; }
+    .activity-time { margin-top: 4px; color: #a1aaa3; font-size: 8px; }
+    .notice { margin-top: 17px; padding: 11px 14px; border: 1px solid #e8ece6; border-radius: 9px; background: #f8faf7; color: #8b978e; font-size: 9px; line-height: 1.5; }
+    .notice strong { color: #68776d; }
+    .toast { position: fixed; right: 24px; bottom: 22px; z-index: 10; max-width: min(360px, calc(100vw - 32px)); padding: 11px 15px; border: 1px solid #d9e6dc; border-radius: 9px; background: #fff; box-shadow: 0 12px 35px #1b30221c; color: #385344; font-size: 11px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: opacity .2s ease, transform .2s ease; }
+    .toast.visible { opacity: 1; transform: translateY(0); }
+    @media (max-width: 1160px) {
+      .sidebar { width: 205px; }
+      .main { margin-left: 205px; padding-right: 22px; padding-left: 22px; }
+      .content-grid { grid-template-columns: minmax(0, 1.45fr) minmax(250px, .8fr); }
+    }
+    @media (max-width: 900px) {
+      .sidebar { position: static; width: auto; min-height: auto; padding: 13px 17px; }
+      .brand { padding: 0 3px 12px; }
+      .workspace-label, .sidebar-spacer, .runtime-card, .profile { display: none; }
+      .nav { display: flex; overflow-x: auto; gap: 4px; }
+      .nav a { min-height: 35px; flex: 0 0 auto; padding: 0 10px; font-size: 10px; }
+      .main { margin-left: 0; padding: 0 18px 28px; }
+      .content-grid { grid-template-columns: 1fr; }
+      .right-column { grid-template-columns: 1fr 1fr; align-items: start; }
+    }
+    @media (max-width: 600px) {
+      .topbar { min-height: 54px; }
+      .topbar-date, .hero-note { display: none; }
+      .hero { padding: 23px 0 17px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .metric { min-height: 76px; gap: 9px; padding: 11px; }
+      .metric-icon { width: 31px; height: 31px; }
+      .metric-value { font-size: 19px; }
+      .content-grid { gap: 12px; }
+      .right-column { grid-template-columns: 1fr; gap: 12px; }
+      .panel-head { padding: 12px; }
+      .map-viewport { padding: 5px; }
+      .floor-svg { min-width: 560px; }
+      .filterbar { padding: 8px 10px; }
+      .notice { margin-top: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="Основная навигация">
+      <div class="brand">
+        <div class="brand-mark">AF</div>
+        <div><div class="brand-name">Agent Forge</div><div class="brand-caption">Engineering workspace</div></div>
+      </div>
+      <div class="workspace-label">Рабочее пространство</div>
+      <nav class="nav">
+        <a class="active" href="#office" aria-current="page"><span class="nav-icon">⌂</span>Офис</a>
+        <a class="disabled-link" href="#projects"><span class="nav-icon">▦</span>Проекты</a>
+        <a class="disabled-link" href="#workflows"><span class="nav-icon">⌘</span>Процессы</a>
+        <a class="disabled-link" href="#tasks"><span class="nav-icon">☷</span>Задачи<span class="nav-badge">3</span></a>
+        <a class="disabled-link" href="#team"><span class="nav-icon">♧</span>Команда</a>
+        <a class="disabled-link" href="#activity"><span class="nav-icon">◷</span>Активность</a>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="runtime-card">
+        <div class="runtime-top"><span class="pulse"></span>Среда готова</div>
+        <div class="runtime-caption">Локальный интерфейс<br>Agent Forge Office</div>
+      </div>
+      <div class="profile">
+        <div class="profile-avatar">AF</div>
+        <div><div class="profile-name">Workspace Admin</div><div class="profile-role">Владелец пространства</div></div>
+      </div>
+    </aside>
+
+    <main class="main" id="office">
+      <header class="topbar">
+        <div class="breadcrumb">AGENT FORGE <span aria-hidden="true">/</span> OFFICE</div>
+        <div class="topbar-right"><span class="topbar-date">ENGINEERING HQ</span><span class="demo-pill">Демо-режим</span></div>
+      </header>
+
+      <section class="hero">
+        <div>
+          <div class="eyebrow">Команда разработки · главный этаж</div>
+          <h1>Офис разработки</h1>
+          <p>Посмотрите, кто чем занят, и выберите сотрудника, чтобы открыть детали.</p>
+        </div>
+        <div class="hero-note"><span class="pulse"></span><span><strong>5 сотрудников</strong> в команде</span></div>
+      </section>
+
+      <section class="metrics" aria-label="Сводка по команде">
+        <div class="metric"><div class="metric-icon">♙</div><div><div class="metric-value">05</div><div class="metric-label">Сотрудников</div></div></div>
+        <div class="metric"><div class="metric-icon">⌁</div><div><div class="metric-value">03</div><div class="metric-label">В работе</div></div></div>
+        <div class="metric"><div class="metric-icon">◎</div><div><div class="metric-value">01</div><div class="metric-label">На ревью</div></div></div>
+        <div class="metric"><div class="metric-icon">▤</div><div><div class="metric-value">03</div><div class="metric-label">Задачи сегодня</div></div></div>
+      </section>
+
+      <div class="content-grid">
+        <section class="panel" aria-labelledby="floor-title">
+          <div class="panel-head">
+            <div><div class="panel-title" id="floor-title">План помещения</div><div class="panel-subtitle">Вид сверху · нажмите на рабочее место</div></div>
+            <div class="map-tools" aria-label="Масштаб плана">
+              <button class="tool-button" id="zoom-out" type="button" aria-label="Уменьшить">−</button>
+              <span class="zoom-label" id="zoom-value">100%</span>
+              <button class="tool-button" id="zoom-in" type="button" aria-label="Увеличить">+</button>
+              <button class="tool-button" id="zoom-reset" type="button" aria-label="Сбросить масштаб">↺</button>
+            </div>
+          </div>
+          <div class="filterbar" aria-label="Фильтр сотрудников">
+            <span class="filter-label">ПОКАЗАТЬ</span>
+            <button class="filter-button active" type="button" data-filter="all">Всех</button>
+            <button class="filter-button" type="button" data-filter="working">В работе</button>
+            <button class="filter-button" type="button" data-filter="review">На ревью</button>
+            <button class="filter-button" type="button" data-filter="idle">Свободны</button>
+          </div>
+          <div class="map-viewport">
+            <svg class="floor-svg" id="floor-svg" viewBox="0 0 1000 600" role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и пять рабочих мест">
+              <defs>
+                <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/></pattern>
+                <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/></filter>
+              </defs>
+              <rect x="18" y="18" width="964" height="564" rx="18" fill="#f6f7f2" stroke="#d8dfd7" stroke-width="2"/>
+              <rect x="25" y="25" width="950" height="550" rx="13" fill="url(#floor-grid)"/>
+
+              <!-- Переговорная -->
+              <rect x="42" y="43" width="223" height="183" rx="10" fill="#eef2ec" stroke="#d7dfd6" stroke-width="1.5"/>
+              <text x="57" y="65" class="room-number">01 / MEETING</text>
+              <text x="57" y="84" class="room-label">ПЕРЕГОВОРНАЯ</text>
+              <rect x="91" y="111" width="124" height="68" rx="23" fill="#d8c8ad" stroke="#c6b597" stroke-width="1.5"/>
+              <rect x="104" y="121" width="98" height="48" rx="16" fill="#e8dcc7"/>
+              <circle cx="83" cy="119" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
+              <circle cx="83" cy="169" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
+              <circle cx="223" cy="119" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
+              <circle cx="223" cy="169" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
+              <rect x="139" y="95" width="27" height="10" rx="4" fill="#c8d7ca"/>
+              <path d="M151 95v-13m-7 5 7-6 7 6" stroke="#8da997" fill="none" stroke-width="1.5"/>
+              <g transform="translate(51 187)"><circle cx="9" cy="8" r="8" fill="#9eb69f"/><path d="M9 1 7-8M9 2 2-5M9 2 16-5" stroke="#6f9a7a" stroke-width="2"/><rect x="2" y="14" width="14" height="8" rx="2" fill="#c5ad8d"/></g>
+
+              <!-- Комната фокуса -->
+              <rect x="42" y="244" width="223" height="126" rx="10" fill="#f0f1ec" stroke="#d7dfd6" stroke-width="1.5"/>
+              <text x="57" y="266" class="room-number">02 / FOCUS</text>
+              <text x="57" y="285" class="room-label">ТИХАЯ ЗОНА</text>
+              <rect x="60" y="301" width="84" height="49" rx="7" fill="#dce6dc" stroke="#c9d6ca"/>
+              <rect x="157" y="301" width="84" height="49" rx="7" fill="#dce6dc" stroke="#c9d6ca"/>
+              <rect x="71" y="310" width="62" height="25" rx="4" fill="#f8faf7" stroke="#cbd7cd"/>
+              <rect x="168" y="310" width="62" height="25" rx="4" fill="#f8faf7" stroke="#cbd7cd"/>
+              <circle cx="102" cy="343" r="5" fill="#a2b7a5"/><circle cx="199" cy="343" r="5" fill="#a2b7a5"/>
+              <path d="M151 295v60" stroke="#d6ded5" stroke-dasharray="3 4"/>
+
+              <!-- Кухня -->
+              <rect x="42" y="388" width="223" height="165" rx="10" fill="#f1eee7" stroke="#ddd8cb" stroke-width="1.5"/>
+              <text x="57" y="410" class="room-number">03 / BREAK AREA</text>
+              <text x="57" y="429" class="room-label">КУХНЯ И ОТДЫХ</text>
+              <rect x="60" y="448" width="185" height="26" rx="6" fill="#d7d0c2" stroke="#c7bead"/>
+              <rect x="72" y="453" width="36" height="16" rx="3" fill="#ede8dd"/>
+              <rect x="119" y="453" width="38" height="16" rx="3" fill="#ede8dd"/>
+              <rect x="169" y="453" width="60" height="16" rx="3" fill="#c4d3c6"/>
+              <circle cx="196" cy="461" r="5" fill="#8da995"/>
+              <rect x="87" y="491" width="110" height="42" rx="12" fill="#d9c4aa" stroke="#c7b296"/>
+              <rect x="98" y="498" width="88" height="28" rx="9" fill="#eadcc8"/>
+              <rect x="70" y="492" width="12" height="31" rx="5" fill="#d4bd9e"/>
+              <g transform="translate(218 510)"><circle cx="7" cy="0" r="7" fill="#9bb49a"/><path d="M7-3 1-14M7-3 14-15M7-3 20-7M7-3-3-9" stroke="#6e9b78" stroke-width="2"/><rect x="0" y="8" width="14" height="9" rx="3" fill="#c1a988"/></g>
+
+              <!-- Основная инженерная зона -->
+              <rect x="288" y="43" width="672" height="510" rx="10" fill="#f8f9f5" stroke="#d7dfd6" stroke-width="1.5"/>
+              <text x="309" y="68" class="room-number">04 / ENGINEERING FLOOR</text>
+              <text x="309" y="88" class="room-label">РАБОЧАЯ ЗОНА РАЗРАБОТКИ</text>
+              <path d="M305 98H943" stroke="#e3e9e2" stroke-width="1" stroke-dasharray="3 5"/>
+              <path d="M305 282H943" stroke="#e8ece6" stroke-width="1" stroke-dasharray="3 5"/>
+
+              <!-- Растения и общий инвентарь -->
+              <g transform="translate(914 112)"><ellipse cx="0" cy="0" rx="13" ry="9" fill="#9db79d"/><path d="M0 1-9-14M0 1 1-18M0 1 11-13M0 1 16-4M0 1-16-4" stroke="#6d9977" stroke-width="3" stroke-linecap="round"/><rect x="-8" y="10" width="16" height="12" rx="3" fill="#c5ad8c"/></g>
+              <g transform="translate(916 482)"><ellipse cx="0" cy="0" rx="12" ry="8" fill="#a6bea2"/><path d="M0 1-11-12M0 1 1-16M0 1 12-12M0 1 15-2" stroke="#739b78" stroke-width="3" stroke-linecap="round"/><rect x="-8" y="9" width="16" height="11" rx="3" fill="#c5ad8c"/></g>
+              <rect x="847" y="463" width="48" height="34" rx="8" fill="#ded4c3" stroke="#ccbea8"/>
+              <rect x="854" y="470" width="34" height="20" rx="5" fill="#eee8dd"/>
+              <text x="871" y="484" fill="#8f806c" font-size="7" text-anchor="middle">LOUNGE</text>
+
+              <!-- Стол архитектора -->
+              <g class="station state-working" data-agent="architect" tabindex="0" role="button" aria-label="Рабочее место архитектора Mira Chen">
+                <rect class="desk-top" x="318" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="373" y="130" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="378" y="135" width="54" height="26" rx="2"/>
+                <path d="M383 143h17m-17 5h31m-31 5h23" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
+                <rect x="390" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="377" y="177" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="405" cy="214" r="17"/>
+                <circle class="avatar-ring" cx="405" cy="211" r="14"/>
+                <circle class="avatar-face" cx="405" cy="207" r="5"/>
+                <path class="avatar-body" d="M395 217q10-13 20 0v3h-20z"/>
+                <text class="avatar-initials" x="405" y="232">MC</text>
+                <circle class="station-dot" cx="480" cy="129" r="5"/>
+                <text class="station-name" x="405" y="246">Mira Chen</text>
+                <text class="station-role" x="405" y="260">Архитектор</text>
+              </g>
+
+              <!-- Стол разработчика -->
+              <g class="station state-working" data-agent="developer" tabindex="0" role="button" aria-label="Рабочее место разработчика Alex Morgan">
+                <rect class="desk-top" x="513" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="568" y="130" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="573" y="135" width="54" height="26" rx="2"/>
+                <path d="M578 142h15m-15 5h34m-34 5h25m-25 5h17" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
+                <rect x="585" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="572" y="177" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="600" cy="214" r="17"/>
+                <circle class="avatar-ring" cx="600" cy="211" r="14"/>
+                <circle class="avatar-face" cx="600" cy="207" r="5"/>
+                <path class="avatar-body" d="M590 217q10-13 20 0v3h-20z" fill="#7765a8"/>
+                <text class="avatar-initials" x="600" y="232">AM</text>
+                <circle class="station-dot" cx="675" cy="129" r="5"/>
+                <text class="station-name" x="600" y="246">Alex Morgan</text>
+                <text class="station-role" x="600" y="260">Разработчик</text>
+              </g>
+
+              <!-- Стол ревьюера -->
+              <g class="station state-review" data-agent="reviewer" tabindex="0" role="button" aria-label="Рабочее место ревьюера Sam Rivera">
+                <rect class="desk-top" x="708" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="763" y="130" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="768" y="135" width="54" height="26" rx="2" fill="#dfc89e"/>
+                <path d="M773 142h32m-32 5h21m-21 5h34m-34 5h24" stroke="#fff4df" stroke-width="2" stroke-linecap="round"/>
+                <rect x="780" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="767" y="177" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="795" cy="214" r="17"/>
+                <circle class="avatar-ring" cx="795" cy="211" r="14"/>
+                <circle class="avatar-face" cx="795" cy="207" r="5"/>
+                <path class="avatar-body" d="M785 217q10-13 20 0v3h-20z" fill="#ae844d"/>
+                <text class="avatar-initials" x="795" y="232">SR</text>
+                <circle class="station-dot" cx="870" cy="129" r="5"/>
+                <text class="station-name" x="795" y="246">Sam Rivera</text>
+                <text class="station-role" x="795" y="260">Code reviewer</text>
+              </g>
+
+              <!-- Стол тестировщика -->
+              <g class="station state-working" data-agent="tester" tabindex="0" role="button" aria-label="Рабочее место тестировщика Nika Petrov">
+                <rect class="desk-top" x="410" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="465" y="327" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="470" y="332" width="54" height="26" rx="2" fill="#b5c5df"/>
+                <path d="M475 339h32m-32 5h25m-25 5h34m-34 5h18" stroke="#eff4fb" stroke-width="2" stroke-linecap="round"/>
+                <rect x="482" y="365" width="30" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="469" y="374" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="497" cy="411" r="17"/>
+                <circle class="avatar-ring" cx="497" cy="408" r="14"/>
+                <circle class="avatar-face" cx="497" cy="404" r="5"/>
+                <path class="avatar-body" d="M487 414q10-13 20 0v3h-20z" fill="#5b7ea9"/>
+                <text class="avatar-initials" x="497" y="429">NP</text>
+                <circle class="station-dot" cx="572" cy="326" r="5"/>
+                <text class="station-name" x="497" y="443">Nika Petrov</text>
+                <text class="station-role" x="497" y="457">Тестировщик</text>
+              </g>
+
+              <!-- Стол менеджера релизов -->
+              <g class="station state-idle" data-agent="release" tabindex="0" role="button" aria-label="Рабочее место координатора релизов Jordan Lee">
+                <rect class="desk-top" x="605" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="660" y="327" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="665" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
+                <path d="M670 339h42m-42 5h28m-28 5h36" stroke="#f8faf8" stroke-width="2" stroke-linecap="round"/>
+                <rect x="672" y="365" width="40" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="664" y="374" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="692" cy="411" r="17"/>
+                <circle class="avatar-ring" cx="692" cy="408" r="14"/>
+                <circle class="avatar-face" cx="692" cy="404" r="5"/>
+                <path class="avatar-body" d="M682 414q10-13 20 0v3h-20z" fill="#927e64"/>
+                <text class="avatar-initials" x="692" y="429">JL</text>
+                <circle class="station-dot" cx="767" cy="326" r="5"/>
+                <text class="station-name" x="692" y="443">Jordan Lee</text>
+                <text class="station-role" x="692" y="457">Координатор релизов</text>
+              </g>
+
+              <!-- Небольшая зона отдыха -->
+              <path d="M815 315h112v118H815z" fill="#f1f3ee" stroke="#e0e6df" stroke-dasharray="4 4"/>
+              <text x="828" y="336" class="room-number">05 / LOUNGE</text>
+              <rect x="836" y="354" width="72" height="35" rx="10" fill="#d5c8b7" stroke="#c6b8a5"/>
+              <rect x="844" y="360" width="56" height="23" rx="7" fill="#e7dbca"/>
+              <circle cx="828" cy="371" r="8" fill="#c9d8cc"/>
+              <circle cx="916" cy="371" r="8" fill="#c9d8cc"/>
+              <rect x="854" y="400" width="35" height="19" rx="5" fill="#d8cbb8"/>
+              <circle cx="871" cy="409" r="4" fill="#eee6d9"/>
+            </svg>
+          </div>
+          <div class="map-footer">
+            <div class="legend">
+              <span class="legend-item"><i class="legend-dot green"></i>В работе</span>
+              <span class="legend-item"><i class="legend-dot amber"></i>На ревью</span>
+              <span class="legend-item"><i class="legend-dot grey"></i>Свободен</span>
+            </div>
+            <span class="map-hint">Выберите стол для подробностей</span>
+          </div>
+        </section>
+
+        <div class="right-column">
+          <section class="panel" aria-labelledby="team-title">
+            <div class="panel-head">
+              <div><div class="panel-title" id="team-title">Команда офиса</div><div class="panel-subtitle">Сотрудники и текущие роли</div></div>
+              <span class="team-count">05</span>
+            </div>
+            <div class="team-list">
+              <button class="team-row" type="button" data-agent="architect" data-state="working">
+                <span class="team-avatar">MC</span><span class="team-info"><span class="team-name">Mira Chen</span><span class="team-role">Solution Architect</span></span><span class="status">Планирует</span>
+              </button>
+              <button class="team-row" type="button" data-agent="developer" data-state="working">
+                <span class="team-avatar">AM</span><span class="team-info"><span class="team-name">Alex Morgan</span><span class="team-role">Python Developer</span></span><span class="status">Пишет код</span>
+              </button>
+              <button class="team-row" type="button" data-agent="reviewer" data-state="review">
+                <span class="team-avatar">SR</span><span class="team-info"><span class="team-name">Sam Rivera</span><span class="team-role">Code Reviewer</span></span><span class="status review">На ревью</span>
+              </button>
+              <button class="team-row" type="button" data-agent="tester" data-state="working">
+                <span class="team-avatar">NP</span><span class="team-info"><span class="team-name">Nika Petrov</span><span class="team-role">QA Engineer</span></span><span class="status">Тестирует</span>
+              </button>
+              <button class="team-row" type="button" data-agent="release" data-state="idle">
+                <span class="team-avatar">JL</span><span class="team-info"><span class="team-name">Jordan Lee</span><span class="team-role">Release Coordinator</span></span><span class="status idle">Свободен</span>
+              </button>
+            </div>
+            <div class="details" id="agent-details" aria-live="polite">
+              <div class="details-kicker">Карточка сотрудника</div>
+              <div class="details-name" id="detail-name">Mira Chen</div>
+              <div class="details-role" id="detail-role">Solution Architect · В работе</div>
+              <div class="details-task"><strong>Текущая задача</strong><span id="detail-task">Проектирует архитектуру нового workflow.</span></div>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="activity-title">
+            <div class="panel-head">
+              <div><div class="panel-title" id="activity-title">Последние события</div><div class="panel-subtitle">Пример командной активности</div></div>
+              <span class="team-count">03</span>
+            </div>
+            <div class="activity-list">
+              <div class="activity-item"><span class="activity-marker"></span><div><div class="activity-text"><strong>Alex Morgan</strong> завершил модуль очереди задач.</div><div class="activity-time">5 минут назад</div></div></div>
+              <div class="activity-item"><span class="activity-marker"></span><div><div class="activity-text"><strong>Sam Rivera</strong> проверяет изменения в pull request.</div><div class="activity-time">12 минут назад</div></div></div>
+              <div class="activity-item"><span class="activity-marker"></span><div><div class="activity-text"><strong>Nika Petrov</strong> запустила набор автоматических тестов.</div><div class="activity-time">18 минут назад</div></div></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="notice"><strong>Демонстрационный макет.</strong> Сотрудники, статусы и события пока являются примерными данными. Подключение к реальным сессиям DSH и состоянию задач будет выполнено отдельным этапом.</div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const agents = {
+      architect: {name: "Mira Chen", role: "Solution Architect", status: "В работе", task: "Проектирует архитектуру нового workflow и распределение ответственности между агентами."},
+      developer: {name: "Alex Morgan", role: "Python Developer", status: "В работе", task: "Реализует движок последовательного выполнения задач и обработку результатов агентов."},
+      reviewer: {name: "Sam Rivera", role: "Code Reviewer", status: "На ревью", task: "Проверяет изменения, ищет регрессии и формирует замечания для разработчика."},
+      tester: {name: "Nika Petrov", role: "QA Engineer", status: "В работе", task: "Проверяет сценарии запуска, ошибки интеграции и граничные случаи."},
+      release: {name: "Jordan Lee", role: "Release Coordinator", status: "Свободен", task: "Ожидает проверенный результат, чтобы подготовить pull request и релиз."}
+    };
+    const stations = Array.from(document.querySelectorAll(".station"));
+    const rows = Array.from(document.querySelectorAll(".team-row"));
+    const toast = document.getElementById("toast");
+    let selected = "architect";
+    let zoom = 1;
+    let toastTimer;
+
+    function notify(message) {
+      toast.textContent = message;
+      toast.classList.add("visible");
+      window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(function () { toast.classList.remove("visible"); }, 2500);
+    }
+
+    function selectAgent(id) {
+      const agent = agents[id];
+      if (!agent) return;
+      selected = id;
+      stations.concat(rows).forEach(function (node) {
+        node.classList.toggle("selected", node.dataset.agent === id);
+        if (node.dataset.agent === id) node.setAttribute("aria-pressed", "true");
+        else node.removeAttribute("aria-pressed");
+      });
+      document.getElementById("detail-name").textContent = agent.name;
+      document.getElementById("detail-role").textContent = agent.role + " · " + agent.status;
+      document.getElementById("detail-task").textContent = agent.task;
+    }
+
+    function applyFilter(filter) {
+      document.querySelectorAll("[data-filter]").forEach(function (button) {
+        button.classList.toggle("active", button.dataset.filter === filter);
+        button.setAttribute("aria-pressed", button.dataset.filter === filter ? "true" : "false");
+      });
+      stations.concat(rows).forEach(function (node) {
+        node.classList.toggle("is-hidden", filter !== "all" && node.dataset.state !== filter);
+      });
+      if (filter !== "all" && document.querySelector('.team-row[data-state="' + filter + '"]')) {
+        const first = document.querySelector('.team-row[data-state="' + filter + '"]');
+        selectAgent(first.dataset.agent);
+      }
+    }
+
+    stations.concat(rows).forEach(function (node) {
+      node.addEventListener("click", function () { selectAgent(node.dataset.agent); });
+      if (node.classList.contains("station")) {
+        node.addEventListener("keydown", function (event) {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectAgent(node.dataset.agent);
+          }
+        });
+      }
+    });
+
+    document.querySelectorAll("[data-filter]").forEach(function (button) {
+      button.addEventListener("click", function () { applyFilter(button.dataset.filter); });
+      button.setAttribute("aria-pressed", button.classList.contains("active") ? "true" : "false");
+    });
+
+    function setZoom(value) {
+      zoom = Math.max(.8, Math.min(1.3, value));
+      document.getElementById("floor-svg").style.transform = "scale(" + zoom + ")";
+      document.getElementById("zoom-value").textContent = Math.round(zoom * 100) + "%";
+    }
+    document.getElementById("zoom-in").addEventListener("click", function () { setZoom(zoom + .1); });
+    document.getElementById("zoom-out").addEventListener("click", function () { setZoom(zoom - .1); });
+    document.getElementById("zoom-reset").addEventListener("click", function () { setZoom(1); });
+
+    document.querySelectorAll(".disabled-link").forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        event.preventDefault();
+        notify("Раздел появится на следующем этапе разработки Agent Forge.");
+      });
+    });
+
+    selectAgent(selected);
+  </script>
+</body>
+</html>
