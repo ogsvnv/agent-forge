@@ -8,7 +8,7 @@
   const navigation = [
     { href: "/", label: "Обзор", icon: "⌂" },
     { href: "/office", label: "Офис", icon: "▦" },
-    { href: "#projects", label: "Проекты", icon: "◫" },
+    { href: "/projects", label: "Проекты", icon: "◫" },
     { href: "#tasks", label: "Задачи", icon: "↗" },
     { href: "#team", label: "Команда", icon: "♧" }
   ];
