@@ -85,9 +85,7 @@ def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 0
-        assert tasks._commit_and_push(
-            repository, "agent-forge/workflow-1", step_uuid
-        ) == "abc123"
+        assert tasks._commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
 
     assert git.call_args_list[0].args == ("add", "--all")
     assert git.call_args_list[-1].args == (
@@ -217,18 +215,21 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
     monkeypatch.setenv("DSH_PERMISSION_MODE", "workspace-write")
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
-    assert tasks._run_dsh(
-        dsh_home=tmp_path / "dsh-home",
-        repository=tmp_path / "repository",
-        session_id="workflow-step-1",
-        prompt="Original prompt",
-        resume=True,
-        model=None,
-        provider=None,
-        base_url=None,
-        max_tokens=None,
-        reasoning_effort=None,
-    ) == "done"
+    assert (
+        tasks._run_dsh(
+            dsh_home=tmp_path / "dsh-home",
+            repository=tmp_path / "repository",
+            session_id="workflow-step-1",
+            prompt="Original prompt",
+            resume=True,
+            model=None,
+            provider=None,
+            base_url=None,
+            max_tokens=None,
+            reasoning_effort=None,
+        )
+        == "done"
+    )
 
 
 def test_celery_task_has_graceful_and_hard_time_limits():
