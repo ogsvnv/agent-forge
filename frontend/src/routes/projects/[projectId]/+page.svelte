@@ -31,7 +31,7 @@
   let isLoading = $state(true);
   let loadError = $state("");
 
-  const projectId = $derived(page.params.projectId);
+  const projectId = $derived(page.params.projectId ?? "");
   const progress = $derived(
     project && project.stages_total
       ? Math.round(project.stages_completed / project.stages_total * 100)
