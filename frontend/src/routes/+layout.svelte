@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from "$app/stores";
   import "../app.css";
   import type { LayoutProps } from "./$types";
 
@@ -34,7 +35,7 @@
     <div class="nav-caption">WORKSPACE</div>
     <nav aria-label="Основная навигация">
       {#each navigation as item}
-        <a class:active={item.href === "/" || item.href === "/office"} href={item.href}>
+        <a class:active={$page.url.pathname === item.href} href={item.href}>
           <span class="nav-icon">{item.icon}</span>
           <span>{item.label}</span>
         </a>
