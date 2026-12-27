@@ -94,6 +94,7 @@ services:
       GITHUB_SSH_PRIVATE_KEY: ${GITHUB_SSH_PRIVATE_KEY:-}
       DSH_WORKSPACES_DIR: /workspaces
       DSH_HOME: /dsh-home
+      HOME: /dsh-home
     volumes:
       - dsh_workspaces:/workspaces
       - dsh_home:/dsh-home
