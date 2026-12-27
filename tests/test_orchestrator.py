@@ -15,7 +15,13 @@ def test_correction_then_success() -> None:
     workflow = Orchestrator(run)
     assert workflow.run("task").passed
     assert [role for role, _ in calls] == [
-        "architect", "developer", "reviewer", "developer", "reviewer", "tester", "pr"
+        "architect",
+        "developer",
+        "reviewer",
+        "developer",
+        "reviewer",
+        "tester",
+        "pr",
     ]
     assert "fix issue" in calls[3][1]
 
