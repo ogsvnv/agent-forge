@@ -1,10 +1,9 @@
 """Read-only API projection used by the live office page."""
 
+from agents.models import AgentProfile
 from django.db.models import Prefetch
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
-
-from agents.models import AgentProfile
 from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
 from workflows.models import WorkflowEvent, WorkflowStep
 

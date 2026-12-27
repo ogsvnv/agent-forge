@@ -2,10 +2,9 @@
 
 import uuid
 
+from agents.models import AgentProfile
 from django.db import models
 from django.db.models import Q
-
-from agents.models import AgentProfile
 
 
 class WorkflowRun(models.Model):

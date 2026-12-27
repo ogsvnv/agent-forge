@@ -62,7 +62,15 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="AgentProfile",
             fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
                 ("slug", models.SlugField(max_length=32, unique=True)),
                 ("name", models.CharField(max_length=80)),
                 ("initials", models.CharField(max_length=4)),

@@ -36,10 +36,10 @@ def _record_signal_event(
 
 
 @task_prerun.connect(dispatch_uid="workflows.task_prerun", weak=False)
-def on_task_prerun(sender, task_id, task, args, kwargs, **signal_kwargs):
+def on_task_prerun(sender, task_id, **signal_kwargs):
     """Mark a step as running when its tracked Celery task starts."""
     _record_signal_event(
-        kwargs=kwargs or {},
+        kwargs=signal_kwargs.get("kwargs") or {},
         task_id=task_id,
         task_name=getattr(sender, "name", str(sender)),
         event_type="task.started",
@@ -48,12 +48,12 @@ def on_task_prerun(sender, task_id, task, args, kwargs, **signal_kwargs):
 
 
 @task_postrun.connect(dispatch_uid="workflows.task_postrun", weak=False)
-def on_task_postrun(sender, task_id, task, args, kwargs, retval, state, **signal_kwargs):
+def on_task_postrun(sender, task_id, state, **signal_kwargs):
     """Mark a tracked step as successful after its Celery task completes."""
     if state != "SUCCESS":
         return
     _record_signal_event(
-        kwargs=kwargs or {},
+        kwargs=signal_kwargs.get("kwargs") or {},
         task_id=task_id,
         task_name=getattr(sender, "name", str(sender)),
         event_type="task.succeeded",
@@ -62,10 +62,10 @@ def on_task_postrun(sender, task_id, task, args, kwargs, retval, state, **signal
 
 
 @task_failure.connect(dispatch_uid="workflows.task_failure", weak=False)
-def on_task_failure(sender, task_id, exception, args, kwargs, einfo, **signal_kwargs):
+def on_task_failure(sender, task_id, exception, **signal_kwargs):
     """Mark a tracked step as failed after its Celery task raises."""
     _record_signal_event(
-        kwargs=kwargs or {},
+        kwargs=signal_kwargs.get("kwargs") or {},
         task_id=task_id,
         task_name=getattr(sender, "name", str(sender)),
         event_type="task.failed",

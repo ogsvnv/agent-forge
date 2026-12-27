@@ -1,5 +1,7 @@
 """Workflow application configuration."""
 
+from importlib import import_module
+
 from django.apps import AppConfig
 
 
@@ -10,4 +12,4 @@ class WorkflowsConfig(AppConfig):
     name = "workflows"
 
     def ready(self) -> None:
-        from workflows import signals  # noqa: F401
+        import_module("workflows.signals")

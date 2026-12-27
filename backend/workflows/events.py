@@ -84,7 +84,10 @@ def _update_run_status(run: WorkflowRun) -> None:
         status = WorkflowRun.Status.SUCCEEDED
     elif all(value in TERMINAL_STEP_STATUSES for value in statuses):
         status = WorkflowRun.Status.CANCELLED
-    elif any(value in (WorkflowStep.Status.REVIEW, WorkflowStep.Status.WAITING) for value in statuses):
+    elif any(
+        value in (WorkflowStep.Status.REVIEW, WorkflowStep.Status.WAITING)
+        for value in statuses
+    ):
         status = WorkflowRun.Status.WAITING
     elif WorkflowStep.Status.RUNNING in statuses:
         status = WorkflowRun.Status.RUNNING
@@ -96,7 +99,7 @@ def _update_run_status(run: WorkflowRun) -> None:
         run.save(update_fields=("status", "updated_at"))
 
 
-def record_workflow_event(
+def record_workflow_event(  # noqa: PLR0913
     *,
     step_id: UUID | str,
     source: str,
@@ -115,7 +118,9 @@ def record_workflow_event(
             if existing:
                 return existing
 
-        text = message or str(event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type))
+        text = message or str(
+            event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type)
+        )
         event = WorkflowEvent.objects.create(
             step=step,
             source=source,
@@ -130,10 +135,12 @@ def record_workflow_event(
         if target_status and step.status not in TERMINAL_STEP_STATUSES:
             step.status = target_status
             update_fields.add("status")
-            if target_status in (WorkflowStep.Status.RUNNING, WorkflowStep.Status.REVIEW):
-                if step.started_at is None:
-                    step.started_at = timezone.now()
-                    update_fields.add("started_at")
+            if (
+                target_status in (WorkflowStep.Status.RUNNING, WorkflowStep.Status.REVIEW)
+                and step.started_at is None
+            ):
+                step.started_at = timezone.now()
+                update_fields.add("started_at")
             if target_status in TERMINAL_STEP_STATUSES:
                 step.finished_at = timezone.now()
                 update_fields.add("finished_at")

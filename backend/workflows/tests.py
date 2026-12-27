@@ -2,13 +2,13 @@
 
 from http import HTTPStatus
 
+from agents.models import AgentProfile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
-
-from agents.models import AgentProfile
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.signals import on_task_postrun, on_task_prerun
 
 
 class OfficeApiTests(TestCase):
@@ -122,6 +122,21 @@ class WorkflowEventTests(TestCase):
         self.assertIsNotNone(self.step.started_at)
         self.assertIsNotNone(self.step.finished_at)
         self.assertEqual(self.run.status, WorkflowRun.Status.SUCCEEDED)
+
+    def test_celery_lifecycle_signals_are_scoped_to_workflow_tasks(self):
+        sender = type("TrackedTask", (), {"name": "workflow.execute"})()
+        signal_kwargs = {"kwargs": {"workflow_step_id": str(self.step.pk)}}
+
+        on_task_prerun(sender, "celery-task-1", **signal_kwargs)
+        on_task_postrun(sender, "celery-task-1", state="SUCCESS", **signal_kwargs)
+
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
+        self.assertEqual(self.step.celery_task_id, "celery-task-1")
+        self.assertEqual(
+            self.step.events.count(),
+            2,
+        )
 
     def test_terminal_step_does_not_return_to_running(self):
         record_workflow_event(

@@ -2,8 +2,8 @@
 
 import uuid
 
-from django.db import migrations, models
 import django.db.models.deletion
+from django.db import migrations, models
 from django.db.models import Q
 
 
@@ -18,7 +18,15 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="WorkflowRun",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 ("title", models.CharField(max_length=200)),
                 (
                     "status",
@@ -47,7 +55,15 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="WorkflowStep",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 ("key", models.SlugField(max_length=40)),
                 ("title", models.CharField(max_length=200)),
                 ("last_message", models.TextField(blank=True)),
@@ -100,8 +116,26 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="WorkflowEvent",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
-                ("source", models.CharField(choices=[("celery", "Celery"), ("dsh", "DSH"), ("system", "Система")], max_length=12)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                (
+                    "source",
+                    models.CharField(
+                        choices=[
+                            ("celery", "Celery"),
+                            ("dsh", "DSH"),
+                            ("system", "Система"),
+                        ],
+                        max_length=12,
+                    ),
+                ),
                 ("event_type", models.CharField(max_length=80)),
                 ("message", models.TextField(blank=True)),
                 ("payload", models.JSONField(blank=True, default=dict)),
@@ -124,7 +158,10 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="workflowstep",
-            constraint=models.UniqueConstraint(fields=("run", "key"), name="uniq_workflow_step_key"),
+            constraint=models.UniqueConstraint(
+                fields=("run", "key"),
+                name="uniq_workflow_step_key",
+            ),
         ),
         migrations.AddConstraint(
             model_name="workflowstep",
