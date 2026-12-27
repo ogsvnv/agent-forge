@@ -3,7 +3,7 @@
 import uuid
 
 from agents.models import AgentProfile
-from django.db import models
+from django.db import models, transaction
 
 
 DEFAULT_PROJECT_STAGES = (
@@ -89,28 +89,29 @@ class Project(models.Model):
     def __str__(self) -> str:
         return self.name
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, **kwargs) -> None:
         is_new = self._state.adding
-        super().save(*args, **kwargs)
-        if is_new:
-            agents = {
-                agent.slug: agent
-                for agent in AgentProfile.objects.filter(
-                    slug__in={stage[3] for stage in DEFAULT_PROJECT_STAGES}
-                )
-            }
-            ProjectStage.objects.bulk_create(
-                [
-                    ProjectStage(
-                        project=self,
-                        number=number,
-                        title=title,
-                        description=description,
-                        responsible_agent=agents.get(agent_slug),
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if is_new:
+                agents = {
+                    agent.slug: agent
+                    for agent in AgentProfile.objects.filter(
+                        slug__in={stage[3] for stage in DEFAULT_PROJECT_STAGES}
                     )
-                    for number, title, description, agent_slug in DEFAULT_PROJECT_STAGES
-                ]
-            )
+                }
+                ProjectStage.objects.bulk_create(
+                    [
+                        ProjectStage(
+                            project=self,
+                            number=number,
+                            title=title,
+                            description=description,
+                            responsible_agent=agents.get(agent_slug),
+                        )
+                        for number, title, description, agent_slug in DEFAULT_PROJECT_STAGES
+                    ]
+                )
 
 
 class ProjectStage(models.Model):
