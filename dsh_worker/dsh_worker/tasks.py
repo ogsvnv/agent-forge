@@ -21,6 +21,8 @@ GITHUB_SSH_URL = re.compile(
     r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?$"
 )
 SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "3600"))
+if SOFT_TIME_LIMIT_SECONDS <= 0:
+    raise RuntimeError("DSH_TASK_SOFT_TIME_LIMIT_SECONDS must be positive")
 HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
 
 
@@ -173,9 +175,7 @@ def _run_dsh(
     if result.finish_reason != "completed":
         reason = result.finish_reason or "missing finish reason"
         raise RuntimeError(f"DSH did not complete the task (finish_reason={reason})")
-    if not (result.final_response or "").strip():
-        raise RuntimeError("DSH completed without a final response")
-    return result.final_response
+    return result.final_response or ""
 
 
 def _commit_and_push(repository: Path, branch_name: str, step_uuid: uuid.UUID) -> str:
