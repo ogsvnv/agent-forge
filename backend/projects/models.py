@@ -2,8 +2,9 @@
 
 import uuid
 
-from agents.models import AgentProfile
 from django.db import models, transaction
+
+from agents.models import AgentProfile
 
 
 DEFAULT_PROJECT_STAGES = (
@@ -46,7 +47,10 @@ DEFAULT_PROJECT_STAGES = (
     (
         7,
         "Проверка и устранение замечаний",
-        "Reviewer проверяет изменения, QA Engineer запускает тесты, Developer исправляет замечания.",
+        (
+            "Reviewer проверяет изменения, QA Engineer запускает тесты, "
+            "Developer исправляет замечания."
+        ),
         "reviewer",
     ),
     (
