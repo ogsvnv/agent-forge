@@ -8,20 +8,20 @@ Agent Forge — прототип системы управления коман�
 
 Требуются Docker Engine и Docker Compose plugin.
 
-1. Клонируйте репозиторий: \`git clone https://github.com/ogsvnv/agent-forge.git\`.
-2. Перейдите в каталог проекта и создайте настройки: \`cp .env.example .env\`.
-3. Сгенерируйте секрет: \`python3 -c "import secrets; print(secrets.token_urlsafe(48))"\`.
-4. Запишите его в \`DJANGO_SECRET_KEY\`, замените \`POSTGRES_PASSWORD\` в \`.env\`.
-5. Запустите: \`docker compose up -d --build\`.
-6. Создайте администратора: \`docker compose exec backend python manage.py createsuperuser\`.
+1. Клонируйте репозиторий: `git clone https://github.com/ogsvnv/agent-forge.git`.
+2. Перейдите в каталог проекта и создайте настройки: `cp .env.example .env`.
+3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+4. Запишите его в `DJANGO_SECRET_KEY`, замените `POSTGRES_PASSWORD` в `.env`.
+5. Запустите: `docker compose up -d --build`.
+6. Создайте администратора: `docker compose exec backend python manage.py createsuperuser`.
 
-По умолчанию приложение слушает только \`127.0.0.1:8080\`. Для доступа с рабочей станции используйте SSH-туннель:
+По умолчанию приложение слушает только `127.0.0.1:8080`. Для доступа с рабочей станции используйте SSH-туннель:
 
-\`\`\`bash
+```bash
 ssh -L 8080:127.0.0.1:8080 user@server
-\`\`\`
+```
 
-Затем откройте \`http://127.0.0.1:8080\`. Не публикуйте прототип в интернет без HTTPS и ограничения доступа. Подробности — в [инструкции развёртывания](docs/deployment.md).
+Затем откройте `http://127.0.0.1:8080`. Не публикуйте прототип в интернет без HTTPS и ограничения доступа. Подробности — в [инструкции развёртывания](docs/deployment.md).
 
 ## Что уже работает в прототипе
 
@@ -37,7 +37,7 @@ ssh -L 8080:127.0.0.1:8080 user@server
 
 ## Структура
 
-\`\`\`text
+```text
 .
 ├── backend/                 # Django, Channels, Celery
 ├── frontend/                # SvelteKit + TypeScript
@@ -47,40 +47,40 @@ ssh -L 8080:127.0.0.1:8080 user@server
 ├── .env.example
 ├── src/agent_forge/         # Начальный Python-пакет
 └── tests/                   # Тесты Python-пакета
-\`\`\`
+```
 
 ## Проверки
 
 Python-пакет:
 
-\`\`\`bash
+```bash
 pip install -e ".[dev]"
 ruff check .
 ruff format --check .
 pytest
-\`\`\`
+```
 
 Backend:
 
-\`\`\`bash
+```bash
 cd backend
 pip install -r requirements.txt pytest pytest-django
 pytest
-\`\`\`
+```
 
 Frontend:
 
-\`\`\`bash
+```bash
 cd frontend
 npm install
 npm run check
 npm run build
-\`\`\`
+```
 
 ## Разработка
 
 - Перед изменениями читайте [AGENTS.md](AGENTS.md).
-- Не коммитьте секреты и \`.env\`.
+- Не коммитьте секреты и `.env`.
 - Архитектура и этапы дальнейшего развития описаны в отдельном PR и будут добавлены в основную ветку после его принятия.
 
 ## Лицензия
