@@ -1,0 +1,26 @@
+{
+  "max_attempts": 3,
+  "timeout": 600,
+  "commands": {
+    "architect": [
+      "dsh-agent-wrapper",
+      "architect"
+    ],
+    "developer": [
+      "dsh-agent-wrapper",
+      "developer"
+    ],
+    "reviewer": [
+      "dsh-agent-wrapper",
+      "reviewer"
+    ],
+    "tester": [
+      "dsh-agent-wrapper",
+      "tester"
+    ],
+    "pr": [
+      "dsh-agent-wrapper",
+      "pr"
+    ]
+  }
+}
