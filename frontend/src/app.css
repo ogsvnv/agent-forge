@@ -184,3 +184,18 @@ h1 { margin: 7px 0 8px; font: 600 clamp(25px, 3vw, 34px) "Space Grotesk", sans-s
   .room { margin-bottom: 12px; min-height: 170px; }
   .lounge { min-height: 200px; }
 }
+
+
+/* Account and administration shell additions. */
+.admin-caption { margin-top: 28px; }
+.auth-loading { display: grid; min-height: 100vh; place-items: center; color: #718176; background: #f3f5f1; font-size: 12px; }
+.topbar-account { display: flex; align-items: center; gap: 10px; }
+.account-name { color: #526458; font-size: 11px; font-weight: 650; }
+.account-role { padding: 5px 7px; border-radius: 20px; color: #477456; background: #edf7ed; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
+.logout-button { min-height: 31px; padding: 0 10px; border: 1px solid #e0e8df; border-radius: 7px; color: #64766a; background: #fff; cursor: pointer; font-size: 10px; }
+.logout-button:hover { border-color: #c8d9c9; background: #f6faf5; }
+@media (max-width: 640px) {
+  .topbar-account { gap: 6px; }
+  .account-role { display: none; }
+  .logout-button { padding: 0 7px; font-size: 9px; }
+}

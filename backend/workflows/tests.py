@@ -4,6 +4,7 @@ from http import HTTPStatus
 from unittest.mock import patch
 
 from agents.models import AgentProfile
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
@@ -16,6 +17,12 @@ from workflows.signals import on_task_postrun, on_task_prerun
 
 class OfficeApiTests(TestCase):
     """Verify that the office is built from persisted employee records."""
+
+    def setUp(self):
+        user = get_user_model().objects.create_superuser(
+            username="office-admin", email="office@example.com", password="test-pass-123"
+        )
+        self.client.force_login(user)
 
     def test_office_returns_seeded_employee_profiles_as_idle(self):
         response = self.client.get(reverse("office-summary"))
@@ -55,6 +62,15 @@ class OfficeApiTests(TestCase):
         self.assertEqual(developer["status"], "В работе")
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
         self.assertEqual(payload["counts"]["working"], 1)
+
+
+class OfficeApiAuthenticationTests(TestCase):
+    """Ensure the live office snapshot is private."""
+
+    def test_office_requires_login(self):
+        response = self.client.get(reverse("office-summary"))
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
 
 
 class WorkflowEventTests(TestCase):
@@ -136,10 +152,7 @@ class WorkflowEventTests(TestCase):
         self.step.refresh_from_db()
         self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
         self.assertEqual(self.step.celery_task_id, "celery-task-1")
-        self.assertEqual(
-            self.step.events.count(),
-            2,
-        )
+        self.assertEqual(self.step.events.count(), 2)
 
     def test_terminal_step_does_not_return_to_running(self):
         record_workflow_event(
@@ -159,7 +172,7 @@ class WorkflowEventTests(TestCase):
 
 
 class WorkflowStepConstraintTests(TestCase):
-    """Ensure one employee cannot occupy two active desks at once."""
+    """Ensure one employee cannot occupy two active steps at once."""
 
     def test_agent_cannot_have_two_active_steps(self):
         agent = AgentProfile.objects.get(slug="reviewer")

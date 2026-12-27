@@ -1,5 +1,6 @@
 """Read-only API projection used by the live office page."""
 
+from accounts.decorators import api_login_required
 from agents.models import AgentProfile
 from django.db.models import Prefetch
 from django.http import JsonResponse
@@ -37,6 +38,7 @@ def _serialize_agent(agent: AgentProfile) -> dict:
     }
 
 
+@api_login_required
 @require_GET
 def office_summary(request):
     """Return persisted employees, active workflow assignments, and recent events."""
