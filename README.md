@@ -2,45 +2,51 @@
 
 **From Task to Product** — «От задания до продукта».
 
-Agent Forge — инструмент для превращения задания в готовый продукт:
-от постановки задачи до проверяемого результата.
+Agent Forge — прототип системы управления командой AI-разработчиков: от постановки задачи до проверенного результата и подготовленного pull request.
 
-> Статус: начальная основа проекта (этап 1). Функциональность ещё не
-> реализована — в репозитории только каркас, тесты и CI.
+## Запуск прототипа на сервере
 
-## Быстрый старт
+Требуются Docker Engine и Docker Compose plugin.
 
-Требуется Python 3.11+.
+1. Клонируйте репозиторий: `git clone https://github.com/ogsvnv/agent-forge.git`.
+2. Перейдите в каталог проекта и создайте настройки: `cp .env.example .env`.
+3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+4. Запишите его в `DJANGO_SECRET_KEY`, замените `POSTGRES_PASSWORD` в `.env`.
+5. Запустите: `docker compose up -d --build`.
+6. Создайте администратора: `docker compose exec backend python manage.py createsuperuser`.
 
-```bash
-# Установка зависимостей разработки
-pip install -e ".[dev]"
-
-# Проверка
-ruff check .
-ruff format --check .
-pytest
-```
-
-С `uv` (рекомендуется):
+По умолчанию приложение слушает только `127.0.0.1:8080`. Для доступа с рабочей станции используйте SSH-туннель:
 
 ```bash
-uv sync --group dev
-uv run ruff check .
-uv run ruff format --check .
-uv run pytest
+ssh -L 8080:127.0.0.1:8080 user@server
 ```
+
+Затем откройте `http://127.0.0.1:8080`. Не публикуйте прототип в интернет без HTTPS и ограничения доступа. Подробности — в [инструкции развёртывания](docs/deployment.md).
+
+## Что уже работает в прототипе
+
+- Django ASGI backend с REST health endpoint и WebSocket endpoint.
+- PostgreSQL для постоянного хранилища.
+- Redis для Celery broker и Channels.
+- Celery Worker и Beat с периодической тестовой задачей.
+- SvelteKit интерфейс с обзором инфраструктуры и планом офиса.
+- Nginx как единая точка входа.
+- Docker Compose для запуска сервисов.
+
+План офиса и сотрудники пока демонстрационные. DSH Runtime, сущности проектов и заданий, реальный workflow и GitHub-интеграция будут добавлены отдельными этапами.
 
 ## Структура
 
 ```text
 .
-├── .github/workflows/ci.yml   # GitHub Actions: тесты и линтер
-├── src/agent_forge/           # Исходный код пакета
-├── tests/                     # Тесты pytest
-├── pyproject.toml             # Метаданные, зависимости, настройки Ruff/pytest
-├── AGENTS.md                  # Инструкции для AI-агентов
-└── README.md
+├── backend/                 # Django, Channels, Celery
+├── frontend/                # SvelteKit + TypeScript
+├── deployment/              # Nginx
+├── docs/deployment.md       # Запуск на сервере
+├── docker-compose.yml
+├── .env.example
+├── src/agent_forge/         # Начальный Python-пакет
+└── tests/                   # Тесты Python-пакета
 ```
 
 ## Архитектура и план развития
@@ -48,13 +54,39 @@ uv run pytest
 - [Целевая архитектура](docs/architecture.md) — компоненты, интеграция с DSH, модель выполнения и безопасность.
 - [Дорожная карта](docs/roadmap.md) — этапы реализации и критерии приёмки.
 
+## Проверки
+
+Python-пакет:
+
+```bash
+pip install -e ".[dev]"
+ruff check .
+ruff format --check .
+pytest
+```
+
+Backend:
+
+```bash
+cd backend
+pip install -r requirements.txt pytest pytest-django
+pytest
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run check
+npm run build
+```
+
 ## Разработка
 
-- Перед изменениями читайте `AGENTS.md`.
-- Код в `src/agent_forge/`, тесты в `tests/`.
-- Версия пакета задаётся в `pyproject.toml` и в `src/agent_forge/__init__.py`
-  (тест `tests/test_package.py` проверяет их совпадение).
-- Не коммитьте секреты и файлы `.env`.
+- Перед изменениями читайте [AGENTS.md](AGENTS.md).
+- Не коммитьте секреты и `.env`.
+- Перед реализацией новых компонентов сверяйтесь с [целевой архитектурой](docs/architecture.md) и [дорожной картой](docs/roadmap.md).
 
 ## Лицензия
 
