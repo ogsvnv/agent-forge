@@ -177,3 +177,29 @@ class WorkflowStepConstraintTests(TestCase):
                 key="review",
                 title="Второе ревью",
             )
+
+
+class DshDispatchTests(TestCase):
+    """Verify dispatch uses the isolated DSH queue."""
+
+    def test_dispatch_sends_execution_to_dsh_queue(self):
+        from unittest.mock import patch
+
+        from workflows.client import enqueue_dsh_execution
+
+        with patch("workflows.client.app.send_task") as send_task:
+            send_task.return_value.id = "dsh-task-123"
+            task_id = enqueue_dsh_execution(
+                step_id="d8c5a9b5-5c1e-49a6-b0d8-bc37e5c7a25c",
+                repository_url="git@github.com:owner/repository.git",
+                base_branch="main",
+                prompt="Implement the requested change.",
+                model="example-model",
+            )
+
+        self.assertEqual(task_id, "dsh-task-123")
+        self.assertEqual(send_task.call_args.kwargs["queue"], "dsh")
+        self.assertEqual(
+            send_task.call_args.args[0],
+            "dsh_worker.tasks.execute_workflow_step",
+        )
