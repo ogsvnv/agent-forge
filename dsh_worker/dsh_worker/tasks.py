@@ -7,6 +7,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from deepseek_harness import DeepSeekHarness
+
 from dsh_worker.celery import app
 from dsh_worker.events import report_event
 
@@ -41,7 +43,7 @@ def _git(*args: str, cwd: Path | None = None) -> str:
     acks_late=True,
     reject_on_worker_lost=True,
 )
-def execute_workflow_step(  # noqa: PLR0913
+def execute_workflow_step(  # noqa: PLR0913, PLR0915
     self: Any,
     *,
     step_id: str,
@@ -81,12 +83,18 @@ def execute_workflow_step(  # noqa: PLR0913
     )
 
     try:
-        _git("clone", "--depth", "1", "--single-branch", "--branch", base_branch,
-             repository_url, str(repository))
+        _git(
+            "clone",
+            "--depth",
+            "1",
+            "--single-branch",
+            "--branch",
+            base_branch,
+            repository_url,
+            str(repository),
+        )
         branch_name = f"agent-forge/workflow-{step_uuid}"
         _git("switch", "-c", branch_name, cwd=repository)
-
-        from deepseek_harness import DeepSeekHarness
 
         harness_options: dict[str, Any] = {
             "provider": provider or os.getenv("DSH_PROVIDER", "deepseek-official"),
@@ -119,9 +127,12 @@ def execute_workflow_step(  # noqa: PLR0913
         ).returncode == 1
         commit_sha = ""
         if changed:
-            _git("config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository)
             _git(
-                "config", "user.email",
+                "config", "user.name", os.getenv("GIT_AUTHOR_NAME", "Agent Forge"), cwd=repository
+            )
+            _git(
+                "config",
+                "user.email",
                 os.getenv("GIT_AUTHOR_EMAIL", "agent-forge@users.noreply.github.com"),
                 cwd=repository,
             )
