@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { onMount } from "svelte";
 
-  type AgentId = "architect" | "developer" | "reviewer" | "tester" | "release";
+  type AgentId = "project-manager" | "architect" | "developer" | "reviewer" | "tester" | "release";
   type AgentState = "working" | "review" | "idle";
   type Agent = {
     id: AgentId;
@@ -74,6 +75,10 @@
   }
 
   function selectAgent(id: AgentId): void {
+    if (id === "project-manager") {
+      void goto("/projects");
+      return;
+    }
     selectedAgentId = id;
   }
 
@@ -363,15 +368,23 @@
                 <text class="station-role" x="692" y="457">{agentById("release")?.role ?? "Координатор релизов"}</text>
               </g>
 
-              <!-- Небольшая зона отдыха -->
-              <path d="M815 315h112v118H815z" fill="#f1f3ee" stroke="#e0e6df" stroke-dasharray="4 4"/>
-              <text x="828" y="336" class="room-number">05 / LOUNGE</text>
-              <rect x="836" y="354" width="72" height="35" rx="10" fill="#d5c8b7" stroke="#c6b8a5"/>
-              <rect x="844" y="360" width="56" height="23" rx="7" fill="#e7dbca"/>
-              <circle cx="828" cy="371" r="8" fill="#c9d8cc"/>
-              <circle cx="916" cy="371" r="8" fill="#c9d8cc"/>
-              <rect x="854" y="400" width="35" height="19" rx="5" fill="#d8cbb8"/>
-              <circle cx="871" cy="409" r="4" fill="#eee6d9"/>
+              <!-- Рабочее место Project Manager -->
+              <g class="station" class:state-working={getAgentState("project-manager") === "working"} class:state-review={getAgentState("project-manager") === "review"} class:state-idle={getAgentState("project-manager") === "idle"} class:selected={selectedAgentId === "project-manager"} class:is-hidden={!isVisible("project-manager")} data-agent="project-manager" data-state={getAgentState("project-manager")} tabindex="0" role="button" aria-label="Открыть проекты Project Manager" aria-pressed={selectedAgentId === "project-manager"} onclick={() => selectAgent("project-manager")} onkeydown={(event) => handleStationKeydown(event, "project-manager")}>
+                <rect class="desk-top" x="796" y="316" width="148" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="838" y="327" width="64" height="37" rx="4"/>
+                <rect class="monitor-screen" x="843" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
+                <path d="M848 339h42m-42 5h28m-28 5h36" stroke="#f8faf8" stroke-width="2" stroke-linecap="round"/>
+                <rect x="847" y="365" width="46" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="842" y="374" width="56" height="8" rx="3"/>
+                <circle class="chair" cx="870" cy="411" r="17"/>
+                <circle class="avatar-ring" cx="870" cy="408" r="14"/>
+                <circle class="avatar-face" cx="870" cy="404" r="5"/>
+                <path class="avatar-body" d="M860 414q10-13 20 0v3h-20z" fill="#52765a"/>
+                <text class="avatar-initials" x="870" y="429">{agentById("project-manager")?.initials ?? "PM"}</text>
+                <circle class="station-dot" cx="930" cy="326" r="5"/>
+                <text class="station-name" x="870" y="443">{agentById("project-manager")?.name ?? "Project Manager"}</text>
+                <text class="station-role" x="870" y="457">{agentById("project-manager")?.role ?? "Менеджер проектов"}</text>
+              </g>
             </svg>
     </div>
 
