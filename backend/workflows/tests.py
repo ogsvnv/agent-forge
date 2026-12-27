@@ -1,12 +1,14 @@
 """Tests for workflow persistence and live office projections."""
 
 from http import HTTPStatus
+from unittest.mock import patch
 
 from agents.models import AgentProfile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
+from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.signals import on_task_postrun, on_task_prerun
@@ -183,10 +185,6 @@ class DshDispatchTests(TestCase):
     """Verify dispatch uses the isolated DSH queue."""
 
     def test_dispatch_sends_execution_to_dsh_queue(self):
-        from unittest.mock import patch
-
-        from workflows.client import enqueue_dsh_execution
-
         with patch("workflows.client.app.send_task") as send_task:
             send_task.return_value.id = "dsh-task-123"
             task_id = enqueue_dsh_execution(
