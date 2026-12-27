@@ -204,7 +204,7 @@
               <text x="871" y="484" fill="#8f806c" font-size="7" text-anchor="middle">LOUNGE</text>
 
               <!-- Стол архитектора -->
-              <g class="station state-working" class:selected={selectedAgentId === "architect"} class:is-hidden={!isVisible("architect")}" data-agent="architect" data-state="working" tabindex="0" role="button" aria-label="Рабочее место архитектора Mira Chen" aria-pressed={selectedAgentId === "architect"} onclick={() => selectAgent("architect")} onkeydown={(event) => handleStationKeydown(event, "architect")}>
+              <g class="station state-working" class:selected={selectedAgentId === "architect"} class:is-hidden={!isVisible("architect")} data-agent="architect" data-state="working" tabindex="0" role="button" aria-label="Рабочее место архитектора Mira Chen" aria-pressed={selectedAgentId === "architect"} onclick={() => selectAgent("architect")} onkeydown={(event) => handleStationKeydown(event, "architect")}>
                 <rect class="desk-top" x="318" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="373" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="378" y="135" width="54" height="26" rx="2"/>
@@ -222,7 +222,7 @@
               </g>
 
               <!-- Стол разработчика -->
-              <g class="station state-working" class:selected={selectedAgentId === "developer"} class:is-hidden={!isVisible("developer")}" data-agent="developer" data-state="working" tabindex="0" role="button" aria-label="Рабочее место разработчика Alex Morgan" aria-pressed={selectedAgentId === "developer"} onclick={() => selectAgent("developer")} onkeydown={(event) => handleStationKeydown(event, "developer")}>
+              <g class="station state-working" class:selected={selectedAgentId === "developer"} class:is-hidden={!isVisible("developer")} data-agent="developer" data-state="working" tabindex="0" role="button" aria-label="Рабочее место разработчика Alex Morgan" aria-pressed={selectedAgentId === "developer"} onclick={() => selectAgent("developer")} onkeydown={(event) => handleStationKeydown(event, "developer")}>
                 <rect class="desk-top" x="513" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="568" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="573" y="135" width="54" height="26" rx="2"/>
@@ -240,7 +240,7 @@
               </g>
 
               <!-- Стол ревьюера -->
-              <g class="station state-review" class:selected={selectedAgentId === "reviewer"} class:is-hidden={!isVisible("reviewer")}" data-agent="reviewer" data-state="review" tabindex="0" role="button" aria-label="Рабочее место ревьюера Sam Rivera" aria-pressed={selectedAgentId === "reviewer"} onclick={() => selectAgent("reviewer")} onkeydown={(event) => handleStationKeydown(event, "reviewer")}>
+              <g class="station state-review" class:selected={selectedAgentId === "reviewer"} class:is-hidden={!isVisible("reviewer")} data-agent="reviewer" data-state="review" tabindex="0" role="button" aria-label="Рабочее место ревьюера Sam Rivera" aria-pressed={selectedAgentId === "reviewer"} onclick={() => selectAgent("reviewer")} onkeydown={(event) => handleStationKeydown(event, "reviewer")}>
                 <rect class="desk-top" x="708" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="763" y="130" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="768" y="135" width="54" height="26" rx="2" fill="#dfc89e"/>
@@ -258,7 +258,7 @@
               </g>
 
               <!-- Стол тестировщика -->
-              <g class="station state-working" class:selected={selectedAgentId === "tester"} class:is-hidden={!isVisible("tester")}" data-agent="tester" data-state="working" tabindex="0" role="button" aria-label="Рабочее место тестировщика Nika Petrov" aria-pressed={selectedAgentId === "tester"} onclick={() => selectAgent("tester")} onkeydown={(event) => handleStationKeydown(event, "tester")}>
+              <g class="station state-working" class:selected={selectedAgentId === "tester"} class:is-hidden={!isVisible("tester")} data-agent="tester" data-state="working" tabindex="0" role="button" aria-label="Рабочее место тестировщика Nika Petrov" aria-pressed={selectedAgentId === "tester"} onclick={() => selectAgent("tester")} onkeydown={(event) => handleStationKeydown(event, "tester")}>
                 <rect class="desk-top" x="410" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="465" y="327" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="470" y="332" width="54" height="26" rx="2" fill="#b5c5df"/>
@@ -276,7 +276,7 @@
               </g>
 
               <!-- Стол менеджера релизов -->
-              <g class="station state-idle" class:selected={selectedAgentId === "release"} class:is-hidden={!isVisible("release")}" data-agent="release" data-state="idle" tabindex="0" role="button" aria-label="Рабочее место координатора релизов Jordan Lee" aria-pressed={selectedAgentId === "release"} onclick={() => selectAgent("release")} onkeydown={(event) => handleStationKeydown(event, "release")}>
+              <g class="station state-idle" class:selected={selectedAgentId === "release"} class:is-hidden={!isVisible("release")} data-agent="release" data-state="idle" tabindex="0" role="button" aria-label="Рабочее место координатора релизов Jordan Lee" aria-pressed={selectedAgentId === "release"} onclick={() => selectAgent("release")} onkeydown={(event) => handleStationKeydown(event, "release")}>
                 <rect class="desk-top" x="605" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="660" y="327" width="64" height="37" rx="4"/>
                 <rect class="monitor-screen" x="665" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
