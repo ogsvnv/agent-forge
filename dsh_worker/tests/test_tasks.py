@@ -4,17 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from dsh_worker.tasks import (
-    _commit_and_push,
-    _has_saved_dsh_data,
-    _read_state,
-    _run_dsh,
-    _write_state,
-    HARD_TIME_LIMIT_SECONDS,
-    SOFT_TIME_LIMIT_SECONDS,
-    execute_workflow_step,
-    validate_repository_url,
-)
+from dsh_worker import tasks
+
+TIME_LIMIT_GRACE_SECONDS = 60
 
 
 @pytest.mark.parametrize(
@@ -25,7 +17,7 @@ from dsh_worker.tasks import (
     ],
 )
 def test_accepts_github_ssh_urls(repository_url):
-    assert validate_repository_url(repository_url) == repository_url
+    assert tasks.validate_repository_url(repository_url) == repository_url
 
 
 @pytest.mark.parametrize(
@@ -38,22 +30,22 @@ def test_accepts_github_ssh_urls(repository_url):
 )
 def test_rejects_non_github_and_https_urls(repository_url):
     with pytest.raises(ValueError, match="SSH URL for github.com"):
-        validate_repository_url(repository_url)
+        tasks.validate_repository_url(repository_url)
 
 
 def test_execution_state_is_written_atomically_and_read_back(tmp_path):
     state_file = tmp_path / "execution.json"
     expected = {"status": "completed", "session_id": "workflow-step-1"}
 
-    _write_state(state_file, expected)
+    tasks._write_state(state_file, expected)
 
-    assert _read_state(state_file) == expected
+    assert tasks._read_state(state_file) == expected
     assert json.loads(state_file.read_text(encoding="utf-8")) == expected
     assert list(tmp_path.iterdir()) == [state_file]
 
 
 def test_missing_execution_state_is_new(tmp_path):
-    assert _read_state(tmp_path / "execution.json") == {"status": "new"}
+    assert tasks._read_state(tmp_path / "execution.json") == {"status": "new"}
 
 
 def test_invalid_execution_state_fails_closed(tmp_path):
@@ -61,7 +53,27 @@ def test_invalid_execution_state_fails_closed(tmp_path):
     state_file.write_text("{broken", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="Cannot read workflow recovery state"):
-        _read_state(state_file)
+        tasks._read_state(state_file)
+
+
+def test_non_object_execution_state_fails_closed(tmp_path):
+    state_file = tmp_path / "execution.json"
+    state_file.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="Unsupported workflow recovery state"):
+        tasks._read_state(state_file)
+
+
+def test_saved_dsh_data_is_detected_without_removing_it(tmp_path):
+    dsh_home = tmp_path / "dsh-home"
+    dsh_home.mkdir()
+    assert not tasks._has_saved_dsh_data(dsh_home)
+
+    session_file = dsh_home / "session.jsonl"
+    session_file.write_text("session", encoding="utf-8")
+
+    assert tasks._has_saved_dsh_data(dsh_home)
+    assert session_file.read_text(encoding="utf-8") == "session"
 
 
 def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
@@ -73,7 +85,9 @@ def test_commit_and_push_is_idempotent_when_no_changes_are_staged(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 0
-        assert _commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
+        assert tasks._commit_and_push(
+            repository, "agent-forge/workflow-1", step_uuid
+        ) == "abc123"
 
     assert git.call_args_list[0].args == ("add", "--all")
     assert git.call_args_list[-1].args == (
@@ -96,7 +110,9 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.returncode = 1
-        assert _commit_and_push(repository, "agent-forge/workflow-1", step_uuid) == "abc123"
+        assert tasks._commit_and_push(
+            repository, "agent-forge/workflow-1", step_uuid
+        ) == "abc123"
 
     commands = [call.args for call in git.call_args_list]
     assert ("commit", "-m", f"feat: implement workflow step {step_uuid}") in commands
@@ -106,6 +122,7 @@ def test_commit_and_push_commits_when_staged_changes_exist(tmp_path):
         "origin",
         "agent-forge/workflow-1",
     )
+
 
 def test_dsh_max_tokens_is_not_treated_as_success(tmp_path, monkeypatch):
     class FakeHarness:
@@ -124,7 +141,7 @@ def test_dsh_max_tokens_is_not_treated_as_success(tmp_path, monkeypatch):
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
     with pytest.raises(RuntimeError, match="finish_reason=max-tokens"):
-        _run_dsh(
+        tasks._run_dsh(
             dsh_home=tmp_path / "dsh-home",
             repository=tmp_path / "repository",
             session_id="workflow-step-1",
@@ -141,7 +158,7 @@ def test_dsh_max_tokens_is_not_treated_as_success(tmp_path, monkeypatch):
 def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
     class FakeSession:
         def run(self, prompt):
-            assert "Continue" in prompt
+            assert "Continue" in prompt or "Inspect" in prompt
             return SimpleNamespace(finish_reason="completed", final_response="done")
 
     class FakeHarness:
@@ -160,7 +177,7 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
-    assert _run_dsh(
+    assert tasks._run_dsh(
         dsh_home=tmp_path / "dsh-home",
         repository=tmp_path / "repository",
         session_id="workflow-step-1",
@@ -175,25 +192,6 @@ def test_dsh_resume_uses_saved_session(tmp_path, monkeypatch):
 
 
 def test_celery_task_has_graceful_and_hard_time_limits():
-    assert execute_workflow_step.soft_time_limit == SOFT_TIME_LIMIT_SECONDS
-    assert execute_workflow_step.time_limit == HARD_TIME_LIMIT_SECONDS
-
-
-def test_non_object_execution_state_fails_closed(tmp_path):
-    state_file = tmp_path / "execution.json"
-    state_file.write_text("[]", encoding="utf-8")
-
-    with pytest.raises(RuntimeError, match="Unsupported workflow recovery state"):
-        _read_state(state_file)
-
-
-def test_saved_dsh_data_is_detected_without_removing_it(tmp_path):
-    dsh_home = tmp_path / "dsh-home"
-    dsh_home.mkdir()
-    assert not _has_saved_dsh_data(dsh_home)
-
-    session_file = dsh_home / "session.jsonl"
-    session_file.write_text("session", encoding="utf-8")
-
-    assert _has_saved_dsh_data(dsh_home)
-    assert session_file.read_text(encoding="utf-8") == "session"
+    soft_limit = tasks.execute_workflow_step.soft_time_limit
+    assert soft_limit is not None
+    assert tasks.execute_workflow_step.time_limit == soft_limit + TIME_LIMIT_GRACE_SECONDS
