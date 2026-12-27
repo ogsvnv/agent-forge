@@ -13,6 +13,7 @@ class HealthcheckTests(TestCase):
 
     @patch("health.views.redis.Redis.from_url")
     def test_returns_ok_when_database_and_redis_are_available(self, redis_factory):
+        redis_factory.return_value.__enter__.return_value = redis_factory.return_value
         redis_factory.return_value.ping.return_value = True
 
         response = self.client.get(reverse("health"))
