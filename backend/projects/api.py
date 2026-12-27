@@ -4,6 +4,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET
 
+from accounts.decorators import api_login_required
 from projects.models import Project, ProjectStage
 
 
@@ -50,6 +51,7 @@ def _serialize_project(project: Project, *, include_stages: bool = False) -> dic
     return payload
 
 
+@api_login_required
 @require_GET
 def project_list(request):
     """Return persisted projects and their aggregate progress."""
@@ -57,6 +59,7 @@ def project_list(request):
     return JsonResponse({"projects": [_serialize_project(project) for project in projects]})
 
 
+@api_login_required
 @require_GET
 def project_detail(request, project_id):
     """Return one project together with its eight persisted stages."""

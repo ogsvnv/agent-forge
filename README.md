@@ -13,7 +13,7 @@ Agent Forge — прототип системы управления коман�
 3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
 4. Запишите его в `DJANGO_SECRET_KEY`, замените `POSTGRES_PASSWORD` в `.env`. Для запуска DSH также задайте `DEEPSEEK_API_KEY`, `DSH_MODEL` и `GITHUB_SSH_PRIVATE_KEY`.
 5. Запустите: `docker compose up -d --build`.
-6. Создайте администратора: `docker compose exec backend python manage.py createsuperuser`.
+6. Откройте приложение и создайте первого администратора на странице `/setup`. Эта форма доступна только до создания первой учётной записи.
 
 По умолчанию приложение слушает только `127.0.0.1:8850`. Для доступа с рабочей станции используйте SSH-туннель:
 
@@ -21,11 +21,13 @@ Agent Forge — прототип системы управления коман�
 ssh -L 8850:127.0.0.1:8850 user@server
 ```
 
-Затем откройте `http://127.0.0.1:8850`. Не публикуйте прототип в интернет без HTTPS и ограничения доступа. Подробности — в [инструкции развёртывания](docs/deployment.md).
+Затем откройте `http://127.0.0.1:8850`. Не публикуйте первичную настройку в открытый интернет до создания администратора. Не публикуйте прототип без HTTPS и ограничения доступа. Подробности — в [инструкции развёртывания](docs/deployment.md).
 
 ## Что уже работает в прототипе
 
 - Django ASGI backend с REST health endpoint и WebSocket endpoint.
+- Вход по логину и паролю через защищённую Django-сессию; первый пользователь становится администратором.
+- Управление пользователями и ролями, блокировка учётных записей, журнал действий.
 - PostgreSQL для постоянного хранилища.
 - Redis для Celery broker и Channels.
 - Celery Worker и Beat с периодической тестовой задачей.
@@ -72,6 +74,7 @@ Backend:
 cd backend
 pip install -r requirements.txt pytest pytest-django
 pytest
+python manage.py makemigrations --check --dry-run
 ```
 
 Frontend:
