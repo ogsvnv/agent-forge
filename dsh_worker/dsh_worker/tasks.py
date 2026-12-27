@@ -24,6 +24,17 @@ SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "360
 if SOFT_TIME_LIMIT_SECONDS <= 0:
     raise RuntimeError("DSH_TASK_SOFT_TIME_LIMIT_SECONDS must be positive")
 HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
+SUPPORTED_DSH_PERMISSION_MODES = frozenset({"read-only", "workspace-write", "danger-full-access"})
+
+
+def _get_dsh_permission_mode() -> str:
+    """Return and export the configured permission preset for the DSH runtime."""
+    permission_mode = os.getenv("DSH_PERMISSION_MODE", "danger-full-access").strip()
+    if permission_mode not in SUPPORTED_DSH_PERMISSION_MODES:
+        supported_modes = ", ".join(sorted(SUPPORTED_DSH_PERMISSION_MODES))
+        raise RuntimeError(f"DSH_PERMISSION_MODE must be one of: {supported_modes}")
+    os.environ["DSH_PERMISSION_MODE"] = permission_mode
+    return permission_mode
 
 
 def validate_repository_url(repository_url: str) -> str:
@@ -155,7 +166,7 @@ def _run_dsh(  # noqa: PLR0913
         "model": model or os.getenv("DSH_MODEL", "deepseek-v4-flash"),
         "cwd": str(repository),
         "dsh_home": str(dsh_home),
-        "profile": os.getenv("DSH_PROFILE", "sdk-minimal"),
+        "profile": os.getenv("DSH_PROFILE", "sdk"),
     }
     effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
     api_key = os.getenv("DEEPSEEK_API_KEY")
@@ -168,9 +179,13 @@ def _run_dsh(  # noqa: PLR0913
     if reasoning_effort:
         harness_options["reasoning_effort"] = reasoning_effort
 
+    permission_mode = _get_dsh_permission_mode()
     with DeepSeekHarness(**harness_options) as harness:
         if resume:
-            session = harness.resume_session(session_id)
+            session = harness.resume_session(
+                session_id,
+                {"permission_mode": permission_mode},
+            )
             result = session.run(
                 "Inspect the existing changes and session history, then finish only remaining "
                 "parts of the original task. Do not repeat completed actions."
