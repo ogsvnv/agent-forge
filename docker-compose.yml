@@ -16,6 +16,9 @@ services:
 
   redis:
     image: redis:7-alpine
+    networks:
+      - default
+      - dsh
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -101,6 +104,9 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    networks:
+      - dsh
+    init: true
     read_only: true
     tmpfs:
       - /tmp:mode=1777,size=256m
@@ -166,3 +172,6 @@ volumes:
   media_data:
   dsh_workspaces:
   dsh_home:
+
+networks:
+  dsh:
