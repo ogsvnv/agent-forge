@@ -17,8 +17,8 @@ from dsh_worker.celery import app
 from dsh_worker.events import report_event
 
 GITHUB_SSH_URL = re.compile(
-    r"^(?:git@github\\.com:|ssh://git@github\\.com/)"
-    r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?$"
+    r"^(?:git@github\.com:|ssh://git@github\.com/)"
+    r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$"
 )
 SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "3600"))
 if SOFT_TIME_LIMIT_SECONDS <= 0:
