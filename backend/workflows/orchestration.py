@@ -481,6 +481,23 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
+def _has_dsh_capacity(step_id: str) -> bool:
+    """Serialize and check DSH slot capacity inside the caller's transaction."""
+    WorkflowDispatchLock.objects.select_for_update().get(pk=1)
+    active_sessions = WorkflowStep.objects.filter(
+        status__in=ACTIVE_STEP_STATUSES,
+    ).exclude(celery_task_id="").count()
+    if active_sessions >= settings.DSH_SLOT:
+        logger.info(
+            "DSH capacity reached (%s/%s); step %s remains queued",
+            active_sessions,
+            settings.DSH_SLOT,
+            step_id,
+        )
+        return False
+    return True
+
+
 def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():
@@ -491,18 +508,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
-
-            WorkflowDispatchLock.objects.select_for_update().get(pk=1)
-            active_sessions = WorkflowStep.objects.filter(
-                status__in=ACTIVE_STEP_STATUSES,
-            ).exclude(celery_task_id="").count()
-            if active_sessions >= settings.DSH_SLOT:
-                logger.info(
-                    "DSH capacity reached (%s/%s); step %s remains queued",
-                    active_sessions,
-                    settings.DSH_SLOT,
-                    step_id,
-                )
+            if not _has_dsh_capacity(step_id):
                 return False
 
             project = step.run.project
