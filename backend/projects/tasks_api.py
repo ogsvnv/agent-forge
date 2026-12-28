@@ -210,6 +210,7 @@ def task_list(request):  # noqa: PLR0911
 
 
 @api_login_required
+@transaction.atomic
 @require_http_methods(["PATCH", "DELETE"])
 def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     """Update or delete a company-wide project task."""
