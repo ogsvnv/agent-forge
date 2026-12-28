@@ -11,6 +11,8 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from agents.models import AgentProfile, AgentTask
 
+MAX_TASK_TITLE_LENGTH = 160
+MAX_TASK_DESCRIPTION_LENGTH = 5000
 
 
 def _parse_payload(request) -> dict | None:
