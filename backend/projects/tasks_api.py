@@ -218,8 +218,6 @@ def _list_tasks(request):
     )
 
 
-
-
 @api_login_required
 @require_GET
 def task_options(request):
