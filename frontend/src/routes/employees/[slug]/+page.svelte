@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { page } from "$app/state";
   import { renderMarkdown } from "../../../lib/markdown";
@@ -258,8 +259,7 @@
     </div>
     <div class="profile-actions">
       <button
-        class:vacation-active={employee.is_on_vacation}
-        class="vacation-button"
+        class={employee.is_on_vacation ? "vacation-button vacation-active" : "vacation-button"}
         type="button"
         onclick={toggleVacation}
         disabled={isUpdatingVacation}
