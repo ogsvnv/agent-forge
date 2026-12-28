@@ -616,10 +616,14 @@ def _prepare_pending_task_steps(limit: int) -> None:
             "agent_id", flat=True
         )
     )
-    pending_tasks = ProjectTask.objects.filter(
-        status=ProjectTask.Status.PENDING,
-        workflow_step__isnull=True,
-    ).order_by("created_at").values_list("pk", "executor_id")[:limit]
+    pending_tasks = (
+        ProjectTask.objects.filter(
+            status=ProjectTask.Status.PENDING,
+            workflow_step__isnull=True,
+        )
+        .order_by("created_at")
+        .values_list("pk", "executor_id")[:limit]
+    )
 
     for task_id, agent_id in pending_tasks:
         if agent_id in busy_agent_ids:
