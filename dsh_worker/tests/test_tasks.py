@@ -4,7 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+
 from dsh_worker import tasks
+
+EXPECTED_REPOSITORY_API_CALLS = 3
 
 TIME_LIMIT_GRACE_SECONDS = 60
 
@@ -143,7 +146,7 @@ def test_create_github_repository_reuses_repository_created_by_same_project(monk
         result = tasks._create_github_repository(project_id, "My Project")
 
     assert result == existing
-    assert request.call_count == 3
+    assert request.call_count == EXPECTED_REPOSITORY_API_CALLS
     assert request.call_args_list[2].args == ("GET", "/repos/ogsvnv/my-project")
 
 

@@ -86,7 +86,11 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
     lines = [
         f"Проект: {project.name}",
         f"Описание: {project.description or 'Не указано.'}",
-        f"GitHub repository: {project.repository_url or 'будет создан Project Manager на этом этапе'}",
+        (
+            f"GitHub repository: {project.repository_url}"
+            if project.repository_url
+            else "GitHub repository: будет создан Project Manager на этом этапе"
+        ),
         f"Основная ветка: {project.default_branch}",
         "",
         f"Твоя роль: {spec.agent_slug}.",
@@ -137,7 +141,7 @@ def _mark_stages_started(project: Project, stage_numbers: tuple[int, ...], messa
         stage.save(update_fields=("status", "last_message", "started_at", "updated_at"))
 
 
-def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
+def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PLR0915
     """Create the next employee step if its employee is currently available."""
     try:
         with transaction.atomic():

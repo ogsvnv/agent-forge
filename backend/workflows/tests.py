@@ -411,8 +411,10 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertEqual(self.project.status, Project.Status.ON_HOLD)
 
     def test_project_without_repository_dispatches_project_manager_to_create_one(self):
-        project = Project.objects.create(name="Project without repository")
-        run = project.workflow_run
+        project = self.project
+        project.repository_url = ""
+        project.save(update_fields=("repository_url",))
+        run = self.run
 
         with patch(
             "workflows.orchestration.enqueue_dsh_execution",
@@ -430,8 +432,10 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertEqual(run.status, WorkflowRun.Status.RUNNING)
 
     def test_repository_created_event_persists_url_and_default_branch(self):
-        project = Project.objects.create(name="Project without repository")
-        run = project.workflow_run
+        project = self.project
+        project.repository_url = ""
+        project.save(update_fields=("repository_url",))
+        run = self.run
         with patch(
             "workflows.orchestration.enqueue_dsh_execution",
             side_effect=self._enqueue,

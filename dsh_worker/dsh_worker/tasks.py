@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
 
 from dsh_worker.celery import app
@@ -45,6 +47,8 @@ def validate_repository_url(repository_url: str) -> str:
 
 
 GITHUB_API_URL = "https://api.github.com"
+HTTP_UNPROCESSABLE_ENTITY = 422
+HTTP_NOT_FOUND = 404
 
 
 class GitHubApiError(RuntimeError):
@@ -132,12 +136,12 @@ def _create_github_repository(
                 },
             )
         except GitHubApiError as error:
-            if error.status_code != 422:
+            if error.status_code != HTTP_UNPROCESSABLE_ENTITY:
                 raise
             try:
                 existing = _github_api_request("GET", f"/repos/{owner}/{repository_name}")
             except GitHubApiError as lookup_error:
-                if lookup_error.status_code == 404:
+                if lookup_error.status_code == HTTP_NOT_FOUND:
                     continue
                 raise
             if marker in str(existing.get("description", "")):
@@ -357,7 +361,7 @@ def _commit_and_push(repository: Path, branch_name: str, step_uuid: uuid.UUID) -
     soft_time_limit=SOFT_TIME_LIMIT_SECONDS,
     time_limit=HARD_TIME_LIMIT_SECONDS,
 )
-def execute_workflow_step(  # noqa: PLR0913, PLR0915
+def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     self: Any,
     *,
     step_id: str,
