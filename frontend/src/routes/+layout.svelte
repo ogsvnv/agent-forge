@@ -28,8 +28,7 @@
     { href: "/", label: "Обзор", icon: "⌂" },
     { href: "/office", label: "Офис", icon: "▦" },
     { href: "/projects", label: "Проекты", icon: "◫" },
-    { href: "#tasks", label: "Задачи", icon: "↗" },
-    { href: "#team", label: "Команда", icon: "♧" }
+    { href: "/employees", label: "Сотрудники", icon: "♧" }
   ];
 
   function isAuthPage(pathname: string): boolean {
@@ -37,7 +36,9 @@
   }
 
   function isActive(href: string, pathname: string): boolean {
-    return pathname === href || (href === "/projects" && pathname.startsWith("/projects/"));
+    return pathname === href ||
+      (href === "/projects" && pathname.startsWith("/projects/")) ||
+      (href === "/employees" && pathname.startsWith("/employees/"));
   }
 
   async function signOut(): Promise<void> {
