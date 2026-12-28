@@ -90,9 +90,10 @@ def _build_prompt(
     spec,
     previous_steps: list[WorkflowStep],
     base_branch: str,
-    step_id: str,
-    agent: AgentProfile,
+    step: WorkflowStep,
 ) -> str:
+    step_id = str(step.pk)
+    agent = step.agent
     project = run.project
     lines = [
         f"Проект: {project.name}",
@@ -292,7 +293,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                     base_branch=previous_branch,
                 )
                 step.prompt = _build_prompt(
-                    run, spec, previous_steps, previous_branch, str(step.pk), agent
+                    run, spec, previous_steps, previous_branch, step
                 )
                 step.save()
             _mark_stages_started(

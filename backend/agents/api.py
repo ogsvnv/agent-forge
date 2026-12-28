@@ -6,12 +6,13 @@ from http import HTTPStatus
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
-from agents.models import AgentProfile, AgentTask
 from django.db.models import Count, Max
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_http_methods
+
+from agents.models import AgentProfile, AgentTask
 
 MAX_TASK_TITLE_LENGTH = 160
 MAX_TASK_DESCRIPTION_LENGTH = 5000
@@ -101,77 +102,66 @@ def _employee_initials(name: str) -> str:
     return initials.upper()[:4]
 
 
+def _create_employee(request) -> AgentProfile:
+    """Validate a hiring request and persist the new employee."""
+    if request.content_type == "application/json":
+        payload = _parse_payload(request)
+        uploaded_avatar = None
+    else:
+        payload = request.POST
+        uploaded_avatar = request.FILES.get("avatar")
+
+    if payload is None:
+        raise ValueError("Переданы некорректные данные.")
+
+    name = payload.get("name", "")
+    role = payload.get("role", "")
+    instructions = payload.get("instructions", "")
+    if not all(isinstance(value, str) for value in (name, role, instructions)):
+        raise ValueError("Имя, должность и инструкция должны быть текстом.")
+
+    name = name.strip()
+    role = role.strip()
+    instructions = instructions.strip()
+    if not name or not role:
+        raise ValueError("Укажите имя и должность сотрудника.")
+    if (
+        len(name) > MAX_EMPLOYEE_NAME_LENGTH
+        or len(role) > MAX_EMPLOYEE_ROLE_LENGTH
+    ):
+        raise ValueError(
+            f"Имя должно быть до {MAX_EMPLOYEE_NAME_LENGTH}, "
+            f"а должность — до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
+        )
+    if len(instructions) > MAX_INSTRUCTIONS_LENGTH:
+        raise ValueError("Инструкция не должна превышать 50 000 символов.")
+    if uploaded_avatar:
+        avatar_error = _validate_avatar(uploaded_avatar)
+        if avatar_error:
+            raise ValueError(avatar_error)
+
+    last_order = AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
+    return AgentProfile.objects.create(
+        slug=_employee_slug(name),
+        name=name,
+        initials=_employee_initials(name),
+        role=role,
+        instructions=instructions,
+        is_hired=True,
+        sort_order=last_order + 10,
+        avatar=uploaded_avatar or "",
+    )
+
+
 @api_login_required
 @require_http_methods(["GET", "POST"])
 def agent_list(request):
     """List active employees or hire a new employee with an AGENTS.md instruction."""
     if request.method == "POST":
-        if request.content_type == "application/json":
-            payload = _parse_payload(request)
-            uploaded_avatar = None
-        else:
-            payload = request.POST
-            uploaded_avatar = request.FILES.get("avatar")
-
-        if payload is None:
-            return JsonResponse(
-                {"detail": "Переданы некорректные данные."},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-
-        name = payload.get("name", "")
-        role = payload.get("role", "")
-        instructions = payload.get("instructions", "")
-        if not all(isinstance(value, str) for value in (name, role, instructions)):
-            return JsonResponse(
-                {"detail": "Имя, должность и инструкция должны быть текстом."},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        name = name.strip()
-        role = role.strip()
-        instructions = instructions.strip()
-        if not name or not role:
-            return JsonResponse(
-                {"detail": "Укажите имя и должность сотрудника."},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        if (
-            len(name) > MAX_EMPLOYEE_NAME_LENGTH
-            or len(role) > MAX_EMPLOYEE_ROLE_LENGTH
-        ):
-            return JsonResponse(
-                {
-                    "detail": (
-                        f"Имя должно быть до {MAX_EMPLOYEE_NAME_LENGTH}, "
-                        f"а должность — до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
-                    )
-                },
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        if len(instructions) > MAX_INSTRUCTIONS_LENGTH:
-            return JsonResponse(
-                {"detail": "Инструкция не должна превышать 50 000 символов."},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        if uploaded_avatar:
-            avatar_error = _validate_avatar(uploaded_avatar)
-            if avatar_error:
-                return JsonResponse(
-                    {"detail": avatar_error},
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-
-        last_order = AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
-        agent = AgentProfile.objects.create(
-            slug=_employee_slug(name),
-            name=name,
-            initials=_employee_initials(name),
-            role=role,
-            instructions=instructions,
-            is_hired=True,
-            sort_order=last_order + 10,
-            avatar=uploaded_avatar or "",
-        )
+        try:
+            agent = _create_employee(request)
+        except ValueError as error:
+            return JsonResponse({"detail": str(error)}, status=HTTPStatus.BAD_REQUEST)
         return JsonResponse(
             {"agent": _serialize_agent(agent)},
             status=HTTPStatus.CREATED,

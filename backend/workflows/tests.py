@@ -40,7 +40,15 @@ class OfficeApiTests(TestCase):
         self.assertEqual(payload["counts"]["review"], 0)
         self.assertEqual(
             {agent["id"] for agent in payload["agents"]},
-            {"director", "project-manager", "architect", "developer", "reviewer", "tester", "release"},
+            {
+                "director",
+                "project-manager",
+                "architect",
+                "developer",
+                "reviewer",
+                "tester",
+                "release",
+            },
         )
         director = next(agent for agent in payload["agents"] if agent["id"] == "director")
         self.assertEqual(director["name"], "Директор")
