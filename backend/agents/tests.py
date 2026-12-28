@@ -185,9 +185,7 @@ class AgentDirectoryApiTests(TestCase):
             status=WorkflowStep.Status.RUNNING,
         )
 
-        response = self.client.delete(
-            reverse("agent-detail", kwargs={"agent_slug": employee.slug})
-        )
+        response = self.client.delete(reverse("agent-detail", kwargs={"agent_slug": employee.slug}))
 
         self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
         self.assertTrue(AgentProfile.objects.filter(pk=employee.pk).exists())
@@ -195,9 +193,7 @@ class AgentDirectoryApiTests(TestCase):
     def test_system_employee_cannot_be_dismissed(self):
         director = AgentProfile.objects.get(slug="director")
 
-        response = self.client.delete(
-            reverse("agent-detail", kwargs={"agent_slug": director.slug})
-        )
+        response = self.client.delete(reverse("agent-detail", kwargs={"agent_slug": director.slug}))
 
         self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
         self.assertTrue(AgentProfile.objects.filter(pk=director.pk).exists())
@@ -244,9 +240,7 @@ class AgentDirectoryApiTests(TestCase):
             description="Реализовать REST endpoint.",
         )
 
-        response = self.client.get(
-            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug})
-        )
+        response = self.client.get(reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["agent"]

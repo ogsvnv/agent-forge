@@ -87,9 +87,7 @@ class OfficeApiTests(TestCase):
         response = self.client.get(reverse("office-summary"))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
-        developer = next(
-            item for item in response.json()["agents"] if item["id"] == "developer"
-        )
+        developer = next(item for item in response.json()["agents"] if item["id"] == "developer")
         self.assertTrue(developer["is_on_vacation"])
         self.assertEqual(developer["status"], "В отпуске")
         self.assertEqual(developer["task"], "Новые задания не назначаются.")

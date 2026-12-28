@@ -61,9 +61,7 @@ def promote_hr_to_director(apps, schema_editor):
             "контролирует результаты их работы."
         )
         hr.sort_order = 0
-        hr.save(
-            update_fields=("slug", "name", "initials", "role", "duties", "sort_order")
-        )
+        hr.save(update_fields=("slug", "name", "initials", "role", "duties", "sort_order"))
     else:
         agent_model.objects.get_or_create(
             slug="director",
@@ -81,9 +79,7 @@ def promote_hr_to_director(apps, schema_editor):
         )
 
     for slug, instructions in DEFAULT_INSTRUCTIONS.items():
-        agent_model.objects.filter(slug=slug, instructions="").update(
-            instructions=instructions
-        )
+        agent_model.objects.filter(slug=slug, instructions="").update(instructions=instructions)
 
 
 def restore_hr(apps, schema_editor):
