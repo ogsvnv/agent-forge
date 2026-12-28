@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { renderMarkdown } from "$lib/markdown";
+  import { renderMarkdown } from "../../lib/markdown";
 
   let name = $state("");
   let role = $state("");
