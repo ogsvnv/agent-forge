@@ -58,7 +58,7 @@ class WorkflowStep(models.Model):
         "projects.ProjectTask",
         null=True,
         blank=True,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="workflow_step",
     )
     agent = models.ForeignKey(AgentProfile, on_delete=models.PROTECT, related_name="steps")

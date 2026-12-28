@@ -6,8 +6,8 @@ from http import HTTPStatus
 from uuid import UUID
 
 from accounts.decorators import api_login_required
-from django.core.exceptions import ObjectDoesNotExist
 from agents.models import AgentPosition, AgentProfile
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404

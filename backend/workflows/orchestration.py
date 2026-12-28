@@ -467,7 +467,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
-def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
+def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():
             step = (

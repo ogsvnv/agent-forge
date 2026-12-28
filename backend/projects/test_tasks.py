@@ -8,10 +8,11 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from projects.models import Project, ProjectTask
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent
 from workflows.orchestration import dispatch_ready_project_steps
+
+from projects.models import Project, ProjectTask
 
 
 class ProjectTaskApiTests(TestCase):
@@ -90,9 +91,11 @@ class ProjectTaskApiTests(TestCase):
             default_branch="develop",
         )
 
-        with patch("workflows.tasks.dispatch_project_workflows.delay") as schedule:
-            with self.captureOnCommitCallbacks(execute=True):
-                response = self._create_task(project_id=str(project.pk))
+        with (
+            patch("workflows.tasks.dispatch_project_workflows.delay") as schedule,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._create_task(project_id=str(project.pk))
 
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         schedule.assert_called_once_with()
@@ -129,6 +132,10 @@ class ProjectTaskApiTests(TestCase):
         task = ProjectTask.objects.get()
         step = task.workflow_step
 
+        duplicate_while_queued = self._create_task(title="Вторая задача в очереди")
+        self.assertEqual(duplicate_while_queued.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(ProjectTask.objects.count(), 1)
+
         record_workflow_event(
             step_id=step.pk,
             source=WorkflowEvent.Source.DSH,
@@ -138,6 +145,18 @@ class ProjectTaskApiTests(TestCase):
         )
         task.refresh_from_db()
         self.assertEqual(task.status, ProjectTask.Status.IN_PROGRESS)
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="approval.required",
+            message="Ожидается подтверждение.",
+            external_id="task-lock-waiting",
+        )
+        task.refresh_from_db()
+        step.refresh_from_db()
+        self.assertEqual(task.status, ProjectTask.Status.BLOCKED)
+        self.assertEqual(step.status, "waiting")
 
         duplicate = self._create_task(title="Вторая задача")
         self.assertEqual(duplicate.status_code, HTTPStatus.CONFLICT)
@@ -149,10 +168,10 @@ class ProjectTaskApiTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(manual_completion.status_code, HTTPStatus.CONFLICT)
-        self.assertEqual(
-            self.client.delete(reverse("project-task-detail", kwargs={"task_id": task.pk})).status_code,
-            HTTPStatus.CONFLICT,
+        delete_response = self.client.delete(
+            reverse("project-task-detail", kwargs={"task_id": task.pk})
         )
+        self.assertEqual(delete_response.status_code, HTTPStatus.CONFLICT)
 
         record_workflow_event(
             step_id=step.pk,
