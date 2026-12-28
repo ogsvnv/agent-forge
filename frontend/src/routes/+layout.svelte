@@ -165,7 +165,7 @@
         </div>
       </header>
 
-      <main class="page-content">
+      <main class="page-content" class:office-page={page.url.pathname === "/office"}>
         {@render children()}
       </main>
     </div>

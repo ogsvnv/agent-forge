@@ -199,3 +199,13 @@ h1 { margin: 7px 0 8px; font: 600 clamp(25px, 3vw, 34px) "Space Grotesk", sans-s
   .account-role { display: none; }
   .logout-button { padding: 0 7px; font-size: 9px; }
 }
+
+
+@media (min-width: 1200px) {
+  .page-content.office-page {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 28px clamp(24px, 2.2vw, 44px) 46px;
+  }
+}

@@ -610,4 +610,289 @@
     .map-viewport { padding: 6px; }
     .map-hint { display: none; }
   }
+
+
+  @media (min-width: 1200px) {
+    .page-heading {
+      margin-bottom: 30px;
+    }
+
+    .page-heading h1 {
+      font-size: clamp(30px, 2.4vw, 40px);
+    }
+
+    .eyebrow {
+      font-size: 11px;
+    }
+
+    .office-stats {
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+
+    .stat-card {
+      min-height: 120px;
+      gap: 9px;
+      padding: 19px 22px;
+    }
+
+    .stat-card > span,
+    .stat-card small {
+      font-size: 13px;
+    }
+
+    .stat-card strong {
+      font-size: 29px;
+    }
+
+    .stat-card small::before {
+      width: 7px;
+      height: 7px;
+    }
+
+    .office-layout {
+      grid-template-columns: minmax(0, 2.05fr) minmax(360px, .95fr);
+      gap: 22px;
+    }
+
+    .panel-heading {
+      min-height: 88px;
+      padding: 18px 22px;
+    }
+
+    .panel-heading h2 {
+      font-size: 17px;
+    }
+
+    .panel-heading p {
+      font-size: 12px;
+    }
+
+    .map-tools {
+      gap: 7px;
+    }
+
+    .map-tools button {
+      min-width: 36px;
+      height: 36px;
+      font-size: 17px;
+    }
+
+    .map-tools .reset-zoom {
+      font-size: 12px;
+    }
+
+    .zoom-label {
+      width: 44px;
+      font-size: 11px;
+    }
+
+    .filterbar {
+      gap: 9px;
+      padding: 13px 21px;
+    }
+
+    .filter-label {
+      font-size: 10px;
+    }
+
+    .filterbar button {
+      padding: 8px 12px;
+      font-size: 11px;
+    }
+
+    .map-viewport {
+      padding: 16px;
+    }
+
+    .floor-svg {
+      min-width: 780px;
+    }
+
+    .room-label {
+      font-size: 11px;
+    }
+
+    .room-number {
+      font-size: 9px;
+    }
+
+    .avatar-initials {
+      font-size: 16px;
+    }
+
+    .station-name {
+      font-size: 12px;
+    }
+
+    .station-role,
+    .station-status {
+      font-size: 9px;
+    }
+
+    .map-footer {
+      gap: 14px;
+      padding: 15px 21px;
+    }
+
+    .legend {
+      gap: 17px;
+    }
+
+    .legend span,
+    .map-hint {
+      font-size: 11px;
+    }
+
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+    }
+
+    .office-side {
+      gap: 18px;
+    }
+
+    .team-heading {
+      min-height: 80px;
+    }
+
+    .team-count {
+      width: 34px;
+      height: 32px;
+      font-size: 12px;
+    }
+
+    .team-list {
+      padding: 0 14px 11px;
+    }
+
+    .team-row {
+      gap: 12px;
+      padding: 12px 10px;
+    }
+
+    .team-avatar {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      font-size: 12px;
+    }
+
+    .team-info {
+      gap: 5px;
+    }
+
+    .team-info strong {
+      font-size: 12px;
+    }
+
+    .team-info small {
+      font-size: 10px;
+    }
+
+    .status-label {
+      gap: 6px;
+      font-size: 9px;
+    }
+
+    .status-label::before {
+      width: 7px;
+      height: 7px;
+    }
+
+    .details {
+      margin: 7px 18px 18px;
+      padding: 18px;
+    }
+
+    .details-kicker {
+      font-size: 9px;
+    }
+
+    .details h3 {
+      font-size: 17px;
+    }
+
+    .details-role {
+      font-size: 11px;
+    }
+
+    .details-task {
+      margin-top: 16px;
+      padding-top: 14px;
+    }
+
+    .details-task strong {
+      font-size: 11px;
+    }
+
+    .details-task p {
+      font-size: 12px;
+    }
+
+    .chat-heading {
+      min-height: 80px;
+    }
+
+    .chat-live {
+      gap: 8px;
+      font-size: 10px;
+    }
+
+    .chat-live i {
+      width: 8px;
+      height: 8px;
+    }
+
+    .chat-history {
+      max-height: 620px;
+      gap: 12px;
+      padding: 17px;
+    }
+
+    .chat-message {
+      padding: 14px 16px;
+    }
+
+    .chat-author {
+      gap: 4px;
+    }
+
+    .chat-author strong {
+      font-size: 12px;
+    }
+
+    .chat-author small,
+    .chat-message time {
+      font-size: 10px;
+    }
+
+    .chat-message > p {
+      margin: 11px 0;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .chat-context {
+      gap: 7px;
+    }
+
+    .chat-context span {
+      padding: 5px 8px;
+      font-size: 9px;
+    }
+
+    .connection-notice {
+      margin-top: 18px;
+      padding: 15px 19px;
+      font-size: 12px;
+    }
+
+    .empty-events {
+      padding: 24px 10px;
+      font-size: 12px;
+    }
+  }
+
 </style>
