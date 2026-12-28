@@ -13,37 +13,31 @@ DEFAULT_PROJECT_STAGES = (
         1,
         "Приём и уточнение задачи",
         "Project Manager фиксирует цель, ожидаемый результат и ограничения проекта.",
-        "project-manager",
     ),
     (
         2,
         "Анализ требований и архитектуры",
         "Architect изучает репозиторий, документацию и предлагает техническое решение.",
-        "architect",
     ),
     (
         3,
         "Согласование плана",
         "Project Manager представляет план пользователю и фиксирует согласованные условия.",
-        "project-manager",
     ),
     (
         4,
         "Декомпозиция и планирование",
         "Работа разбивается на проверяемые задачи с критериями готовности и зависимостями.",
-        "project-manager",
     ),
     (
         5,
         "Назначение исполнителей",
         "Project Manager распределяет задачи между сотрудниками и определяет порядок выполнения.",
-        "project-manager",
     ),
     (
         6,
         "Разработка и контроль выполнения",
         "Developer выполняет задачи; Project Manager следит за прогрессом, сроками и блокерами.",
-        "developer",
     ),
     (
         7,
@@ -52,13 +46,11 @@ DEFAULT_PROJECT_STAGES = (
             "Reviewer проверяет изменения, QA Engineer запускает тесты, "
             "Developer исправляет замечания."
         ),
-        "reviewer",
     ),
     (
         8,
         "Итоговый отчёт и подготовка релиза",
         "Release Manager собирает результаты, отчёты проверок и готовит pull request.",
-        "release",
     ),
 )
 
@@ -107,7 +99,7 @@ class Project(models.Model):
                             title=title,
                             description=description,
                         )
-                        for number, title, description, _agent_slug in DEFAULT_PROJECT_STAGES
+                        for number, title, description in DEFAULT_PROJECT_STAGES
                     ]
                 )
 
