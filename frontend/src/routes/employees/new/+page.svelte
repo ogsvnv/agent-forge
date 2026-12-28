@@ -1,7 +1,13 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { onMount } from "svelte";
   import { renderMarkdown } from "../../../lib/markdown";
 
+  type Position = { id: number; name: string; workflow_key: string | null };
+
+  const NEW_POSITION = "__new__";
+  let positions = $state<Position[]>([]);
+  let selectedPositionId = $state("");
   let name = $state("");
   let role = $state("");
   let instructions = $state(
@@ -13,6 +19,32 @@
   let avatarPreview = $state("");
   let error = $state("");
   let isSaving = $state(false);
+
+  async function loadPositions(): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/positions/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) return;
+      const payload = (await response.json()) as { positions?: Position[] };
+      positions = payload.positions ?? [];
+    } catch {
+      positions = [];
+    }
+  }
+
+  function changePosition(event: Event): void {
+    selectedPositionId = (event.currentTarget as HTMLSelectElement).value;
+    role =
+      selectedPositionId === NEW_POSITION
+        ? ""
+        : positions.find((position) => String(position.id) === selectedPositionId)?.name ?? "";
+  }
+
+  onMount(() => {
+    void loadPositions();
+  });
 
   function csrfToken(): string {
     const value = document.cookie
@@ -140,8 +172,24 @@
         </label>
         <label>
           Должность
-          <input bind:value={role} maxlength="100" autocomplete="off" placeholder="Например, DevOps-инженер" required />
-          <small>Свободный ввод — укажите любую должность.</small>
+          <select value={selectedPositionId} onchange={changePosition} required>
+            <option value="" disabled>Выберите должность</option>
+            {#each positions as position (position.id)}
+              <option value={String(position.id)}>{position.name}</option>
+            {/each}
+            <option value={NEW_POSITION}>＋ Добавить новую должность</option>
+          </select>
+          {#if selectedPositionId === NEW_POSITION}
+            <input
+              bind:value={role}
+              maxlength="100"
+              autocomplete="off"
+              placeholder="Например, DevOps-инженер"
+              required
+            />
+          {:else}
+            <small>Выберите должность из справочника или добавьте новую.</small>
+          {/if}
         </label>
       </div>
     </div>
@@ -210,7 +258,7 @@
   .avatar-field small { color: #9aa59d; font-size: 8px; text-align: center; }
   .text-fields { display: grid; align-content: start; gap: 15px; }
   .text-fields label { display: grid; gap: 7px; color: #68786d; font-size: 10px; font-weight: 650; }
-  .text-fields input { width: 100%; min-height: 42px; padding: 0 11px; border: 1px solid #e0e7df; border-radius: 8px; color: #35483b; background: #fbfcfa; font: inherit; font-size: 11px; }
+  .text-fields input, .text-fields select { width: 100%; min-height: 42px; padding: 0 11px; border: 1px solid #e0e7df; border-radius: 8px; color: #35483b; background: #fbfcfa; font: inherit; font-size: 11px; }
   .text-fields small { color: #9aa59d; font-size: 9px; font-weight: 400; }
   input:focus, textarea:focus { outline: 2px solid #d5e5d4; border-color: #8fb497; }
   .markdown-badge { padding: 6px 9px; border-radius: 20px; color: #52765a; background: #edf5eb; font-size: 8px; font-weight: 750; letter-spacing: 1px; }
