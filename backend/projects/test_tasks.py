@@ -13,7 +13,6 @@ from workflows.orchestration import dispatch_ready_project_steps
 
 from projects.models import Project, ProjectTask
 
-
 class ProjectTaskApiTests(TestCase):
     """Verify task CRUD and required position-based executor assignment."""
 
@@ -386,11 +385,8 @@ class ProjectTaskApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
 
-        detail_response = self.client.get(
-            reverse("project-task-detail", kwargs={"task_id": 1})
-        )
+        detail_response = self.client.get(reverse("project-task-detail", kwargs={"task_id": 1}))
         self.assertEqual(detail_response.status_code, HTTPStatus.UNAUTHORIZED)
-
 
     def test_task_list_supports_status_filter_and_optional_pagination(self):
         pending_tasks = [

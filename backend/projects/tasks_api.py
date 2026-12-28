@@ -61,9 +61,6 @@ def _get_workflow_step(task: ProjectTask):
 
 def _serialize_task(task: ProjectTask) -> dict:
     workflow_step = _get_workflow_step(task)
-    if request.method == "GET":
-        return JsonResponse({"task": _serialize_task(task)})
-
     return {
         "id": task.pk,
         "title": task.title,
@@ -351,6 +348,9 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         pk=task_id,
     )
     workflow_step = _get_workflow_step(task)
+    if request.method == "GET":
+        return JsonResponse({"task": _serialize_task(task)})
+
     if request.method == "DELETE":
         if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:
             return JsonResponse(
