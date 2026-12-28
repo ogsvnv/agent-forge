@@ -107,12 +107,14 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="agentprofile",
             name="instructions",
-            field=models.TextField(blank=True),
+            field=models.TextField(blank=True, default=""),
+            preserve_default=False,
         ),
         migrations.AddField(
             model_name="agentprofile",
             name="avatar",
-            field=models.FileField(blank=True, upload_to="employee-avatars/"),
+            field=models.FileField(blank=True, default="", upload_to="employee-avatars/"),
+            preserve_default=False,
         ),
         migrations.AddField(
             model_name="agentprofile",
