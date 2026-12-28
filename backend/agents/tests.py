@@ -127,7 +127,7 @@ class AgentDirectoryApiTests(TestCase):
     def test_dismiss_employee_deletes_profile_tasks_workflow_history_and_avatar(self):
         avatar = SimpleUploadedFile(
             "dismissed.png",
-            b"\\x89PNG\\r\\n\\x1a\\n" + b"0" * 24,
+            b"\x89PNG\r\n\x1a\n" + b"0" * 24,
             content_type="image/png",
         )
         hire_response = self.client.post(
@@ -158,9 +158,10 @@ class AgentDirectoryApiTests(TestCase):
             message="Задача завершена.",
         )
 
-        response = self.client.delete(
-            reverse("agent-detail", kwargs={"agent_slug": employee.slug})
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                reverse("agent-detail", kwargs={"agent_slug": employee.slug})
+            )
 
         self.assertEqual(response.status_code, HTTPStatus.NO_CONTENT)
         self.assertFalse(AgentProfile.objects.filter(pk=employee.pk).exists())
