@@ -488,6 +488,19 @@ def _delete_agent(agent):
             status=HTTPStatus.CONFLICT,
         )
 
+    from projects.models import ProjectTask  # noqa: PLC0415
+
+    if ProjectTask.objects.filter(executor=agent).exists():
+        return JsonResponse(
+            {
+                "detail": (
+                    "Нельзя уволить сотрудника, пока на него назначены общие задачи. "
+                    "Сначала переназначьте или удалите эти задачи."
+                )
+            },
+            status=HTTPStatus.CONFLICT,
+        )
+
     avatar_name = agent.avatar.name if agent.avatar else ""
     avatar_storage = agent.avatar.storage if agent.avatar else None
     with transaction.atomic():

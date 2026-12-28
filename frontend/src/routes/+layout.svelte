@@ -28,6 +28,7 @@
     { href: "/", label: "Обзор", icon: "⌂" },
     { href: "/office", label: "Офис", icon: "▦" },
     { href: "/projects", label: "Проекты", icon: "◫" },
+    { href: "/tasks", label: "Задачи", icon: "☷" },
     { href: "/employees", label: "Сотрудники", icon: "♧" }
   ];
 
@@ -38,6 +39,7 @@
   function isActive(href: string, pathname: string): boolean {
     return pathname === href ||
       (href === "/projects" && pathname.startsWith("/projects/")) ||
+      (href === "/tasks" && pathname.startsWith("/tasks/")) ||
       (href === "/employees" && pathname.startsWith("/employees/"));
   }
 

@@ -1,0 +1,503 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+
+  type TaskStatus = "pending" | "in_progress" | "completed" | "blocked";
+  type EmployeeOption = { id: string; name: string; role: string; is_on_vacation: boolean };
+  type PositionOption = { id: number; name: string; employees: EmployeeOption[] };
+  type ProjectOption = { id: string; name: string };
+  type ProjectTask = {
+    id: number;
+    title: string;
+    description: string;
+    project: ProjectOption | null;
+    position: { id: number; name: string };
+    executor: EmployeeOption;
+    status: TaskStatus;
+    status_label: string;
+    created_at: string;
+    updated_at: string;
+  };
+
+  let tasks = $state<ProjectTask[]>([]);
+  let positions = $state<PositionOption[]>([]);
+  let projects = $state<ProjectOption[]>([]);
+  let isLoading = $state(true);
+  let loadError = $state("");
+  let notice = $state("");
+  let filterStatus = $state("all");
+  let taskDialog: HTMLDialogElement | undefined;
+  let editingTaskId = $state<number | null>(null);
+  let title = $state("");
+  let description = $state("");
+  let projectId = $state("");
+  let positionId = $state("");
+  let executorId = $state("");
+  let isSaving = $state(false);
+  let actionTaskId = $state<number | null>(null);
+
+  const filteredTasks = $derived(
+    filterStatus === "all" ? tasks : tasks.filter((task) => task.status === filterStatus)
+  );
+  const pendingCount = $derived(tasks.filter((task) => task.status === "pending").length);
+  const activeCount = $derived(tasks.filter((task) => task.status === "in_progress").length);
+  const completedCount = $derived(tasks.filter((task) => task.status === "completed").length);
+  const availableEmployees = $derived(
+    positions.find((position) => String(position.id) === positionId)?.employees ?? []
+  );
+
+  function csrfToken(): string {
+    const value = document.cookie
+      .split("; ")
+      .find((item) => item.startsWith("csrftoken="))
+      ?.split("=")[1];
+    return value ? decodeURIComponent(value) : "";
+  }
+
+  function formatDate(value: string): string {
+    return new Date(value).toLocaleDateString("ru-RU", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric"
+    });
+  }
+
+  async function loadData(): Promise<void> {
+    try {
+      const [tasksResponse, optionsResponse] = await Promise.all([
+        fetch("/api/v1/tasks/", {
+          headers: { Accept: "application/json" },
+          cache: "no-store"
+        }),
+        fetch("/api/v1/tasks/options/", {
+          headers: { Accept: "application/json" },
+          cache: "no-store"
+        })
+      ]);
+      const [tasksPayload, optionsPayload] = await Promise.all([
+        tasksResponse.json(),
+        optionsResponse.json()
+      ]) as [
+        { tasks?: ProjectTask[]; detail?: string },
+        { positions?: PositionOption[]; projects?: ProjectOption[]; detail?: string }
+      ];
+      if (!tasksResponse.ok) {
+        throw new Error(tasksPayload.detail || "Не удалось загрузить задачи.");
+      }
+      if (!optionsResponse.ok) {
+        throw new Error(optionsPayload.detail || "Не удалось загрузить данные для назначения.");
+      }
+      tasks = tasksPayload.tasks ?? [];
+      positions = optionsPayload.positions ?? [];
+      projects = optionsPayload.projects ?? [];
+      loadError = "";
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки задач.";
+    } finally {
+      isLoading = false;
+    }
+  }
+
+  function resetForm(): void {
+    editingTaskId = null;
+    title = "";
+    description = "";
+    projectId = "";
+    positionId = "";
+    executorId = "";
+  }
+
+  function openCreateDialog(): void {
+    resetForm();
+    notice = "";
+    taskDialog?.showModal();
+  }
+
+  function openEditDialog(task: ProjectTask): void {
+    editingTaskId = task.id;
+    title = task.title;
+    description = task.description;
+    projectId = task.project?.id ?? "";
+    positionId = String(task.position.id);
+    executorId = task.executor.id;
+    notice = "";
+    taskDialog?.showModal();
+  }
+
+  function changePosition(): void {
+    executorId = "";
+  }
+
+  async function saveTask(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (isSaving) return;
+    if (!csrfToken()) {
+      loadError = "Не найден CSRF-токен. Обновите страницу и повторите попытку.";
+      return;
+    }
+    loadError = "";
+    notice = "";
+    isSaving = true;
+
+    const method = editingTaskId === null ? "POST" : "PATCH";
+    const url = editingTaskId === null
+      ? "/api/v1/tasks/"
+      : "/api/v1/tasks/" + editingTaskId + "/";
+    try {
+      const response = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken()
+        },
+        body: JSON.stringify({
+          title,
+          description,
+          project_id: projectId || null,
+          position_id: Number(positionId),
+          executor_id: executorId
+        })
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        task?: ProjectTask;
+        detail?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(payload?.detail || "Не удалось сохранить задачу (" + response.status + ").");
+      }
+      taskDialog?.close();
+      notice = editingTaskId === null ? "Задача создана." : "Изменения задачи сохранены.";
+      await loadData();
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка сохранения задачи.";
+    } finally {
+      isSaving = false;
+    }
+  }
+
+  async function updateStatus(task: ProjectTask, status: TaskStatus): Promise<void> {
+    if (task.status === status || actionTaskId !== null) return;
+    actionTaskId = task.id;
+    loadError = "";
+    notice = "";
+    try {
+      const response = await fetch("/api/v1/tasks/" + task.id + "/", {
+        method: "PATCH",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken()
+        },
+        body: JSON.stringify({ status })
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        task?: ProjectTask;
+        detail?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(payload?.detail || "Не удалось изменить статус задачи.");
+      }
+      await loadData();
+      notice = "Статус задачи обновлён.";
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка обновления статуса.";
+    } finally {
+      actionTaskId = null;
+    }
+  }
+
+  async function deleteTask(task: ProjectTask): Promise<void> {
+    if (actionTaskId !== null || !window.confirm("Удалить задачу «" + task.title + "»?")) return;
+    actionTaskId = task.id;
+    loadError = "";
+    notice = "";
+    try {
+      const response = await fetch("/api/v1/tasks/" + task.id + "/", {
+        method: "DELETE",
+        headers: { "X-CSRFToken": csrfToken() }
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as { detail?: string } | null;
+        throw new Error(payload?.detail || "Не удалось удалить задачу.");
+      }
+      await loadData();
+      notice = "Задача удалена.";
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка удаления задачи.";
+    } finally {
+      actionTaskId = null;
+    }
+  }
+
+  onMount(() => {
+    void loadData();
+  });
+</script>
+
+<svelte:head>
+  <title>Задачи — Agent Forge</title>
+  <meta name="description" content="Общий список задач, проектов и назначенных AI-исполнителей." />
+</svelte:head>
+
+<section class="page-heading">
+  <div>
+    <div class="eyebrow">AGENT FORGE / TASK MANAGEMENT</div>
+    <h1>Задачи</h1>
+    <p>Планируйте работу и назначайте исполнителей по должностям.</p>
+  </div>
+  <button class="primary-link create-button" type="button" onclick={openCreateDialog}>
+    ＋ Новая задача
+  </button>
+</section>
+
+{#if loadError}
+  <div class="notice error" role="alert">{loadError}</div>
+{/if}
+{#if notice}
+  <div class="notice success" role="status">{notice}</div>
+{/if}
+
+<section class="summary-grid" aria-label="Сводка задач">
+  <article class="panel summary-card">
+    <span>Всего задач</span>
+    <strong>{tasks.length}</strong>
+  </article>
+  <article class="panel summary-card">
+    <span>В плане</span>
+    <strong>{pendingCount}</strong>
+  </article>
+  <article class="panel summary-card">
+    <span>В работе</span>
+    <strong>{activeCount}</strong>
+  </article>
+  <article class="panel summary-card">
+    <span>Выполнено</span>
+    <strong>{completedCount}</strong>
+  </article>
+</section>
+
+<section class="task-section">
+  <div class="section-heading">
+    <div>
+      <h2>Список задач</h2>
+      <p>Исполнитель закрепляется за задачей вместе с выбранной должностью.</p>
+    </div>
+    <label class="filter-label">
+      <span>Статус</span>
+      <select bind:value={filterStatus} aria-label="Фильтр задач по статусу">
+        <option value="all">Все задачи</option>
+        <option value="pending">В плане</option>
+        <option value="in_progress">В работе</option>
+        <option value="completed">Выполнена</option>
+        <option value="blocked">Заблокирована</option>
+      </select>
+    </label>
+  </div>
+
+  {#if isLoading}
+    <div class="panel state-panel">Загружаем задачи…</div>
+  {:else if tasks.length === 0}
+    <div class="panel empty-state">
+      <div class="empty-icon">☷</div>
+      <h3>Задач пока нет</h3>
+      <p>Создайте задачу, выберите должность и назначьте сотрудника, который будет её выполнять.</p>
+      <button class="primary-link" type="button" onclick={openCreateDialog}>Создать задачу</button>
+    </div>
+  {:else if filteredTasks.length === 0}
+    <div class="panel state-panel">Нет задач с выбранным статусом.</div>
+  {:else}
+    <div class="panel table-panel">
+      <div class="table-scroll">
+        <table class="tasks-table">
+          <thead>
+            <tr>
+              <th>Задача</th>
+              <th>Проект</th>
+              <th>Должность</th>
+              <th>Исполнитель</th>
+              <th>Статус</th>
+              <th>Создана</th>
+              <th><span class="sr-only">Действия</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each filteredTasks as task (task.id)}
+              <tr>
+                <td class="task-title-cell">
+                  <strong>{task.title}</strong>
+                  {#if task.description}<small>{task.description}</small>{/if}
+                </td>
+                <td>{task.project?.name ?? "Без проекта"}</td>
+                <td>{task.position.name}</td>
+                <td class="executor-cell">{task.executor.name}</td>
+                <td>
+                  <select
+                    class={"status-select " + task.status}
+                    aria-label={"Статус задачи: " + task.title}
+                    value={task.status}
+                    disabled={actionTaskId === task.id}
+                    onchange={(event) => void updateStatus(task, (event.currentTarget as HTMLSelectElement).value as TaskStatus)}
+                  >
+                    <option value="pending">В плане</option>
+                    <option value="in_progress">В работе</option>
+                    <option value="completed">Выполнена</option>
+                    <option value="blocked">Заблокирована</option>
+                  </select>
+                </td>
+                <td class="date-cell">{formatDate(task.created_at)}</td>
+                <td>
+                  <div class="row-actions">
+                    <button type="button" aria-label={"Изменить задачу " + task.title} onclick={() => openEditDialog(task)}>Изменить</button>
+                    <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} disabled={actionTaskId === task.id} onclick={() => void deleteTask(task)}>×</button>
+                  </div>
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {/if}
+</section>
+
+<dialog bind:this={taskDialog} class="task-dialog">
+  <form class="task-form" onsubmit={saveTask}>
+    <div class="dialog-heading">
+      <div>
+        <span class="eyebrow">TASK MANAGEMENT</span>
+        <h2>{editingTaskId === null ? "Новая задача" : "Изменение задачи"}</h2>
+        <p>Для каждой задачи обязательно выберите должность и исполнителя.</p>
+      </div>
+      <button class="dialog-close" type="button" aria-label="Закрыть" onclick={() => taskDialog?.close()}>×</button>
+    </div>
+
+    <label>
+      Название задачи <span>*</span>
+      <input bind:value={title} maxlength="160" required autofocus placeholder="Например, подготовить техническое задание" />
+    </label>
+    <label>
+      Описание
+      <textarea bind:value={description} rows="4" maxlength="5000" placeholder="Что необходимо сделать и какой результат ожидается?"></textarea>
+    </label>
+    <label>
+      Проект
+      <select bind:value={projectId}>
+        <option value="">Без привязки к проекту</option>
+        {#each projects as project (project.id)}
+          <option value={project.id}>{project.name}</option>
+        {/each}
+      </select>
+    </label>
+    <div class="assignment-grid">
+      <label>
+        Должность <span>*</span>
+        <select bind:value={positionId} onchange={changePosition} required>
+          <option value="" disabled>Выберите должность</option>
+          {#each positions as position (position.id)}
+            <option value={String(position.id)}>{position.name}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        Исполнитель <span>*</span>
+        <select bind:value={executorId} required disabled={!positionId || availableEmployees.length === 0}>
+          <option value="" disabled>Выберите сотрудника</option>
+          {#each availableEmployees as employee (employee.id)}
+            <option value={employee.id} disabled={employee.is_on_vacation && executorId !== employee.id}>{employee.name}{employee.is_on_vacation ? " (в отпуске)" : ""}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+    {#if positions.length === 0}
+      <p class="form-hint warning">Нет доступных сотрудников. Сначала наймите сотрудника и назначьте ему должность.</p>
+    {:else if positionId && availableEmployees.length === 0}
+      <p class="form-hint">На выбранной должности сейчас нет доступных сотрудников.</p>
+    {/if}
+
+    <div class="dialog-actions">
+      <button class="secondary-button" type="button" onclick={() => taskDialog?.close()}>Отмена</button>
+      <button class="primary-link" type="submit" disabled={isSaving || !positionId || !executorId}>
+        {isSaving ? "Сохраняем…" : editingTaskId === null ? "Создать задачу" : "Сохранить"}
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  .page-heading { align-items: center; }
+  .create-button { min-height: 40px; border: 0; cursor: pointer; }
+  .notice { margin-bottom: 14px; padding: 11px 14px; border-radius: 9px; font-size: 11px; }
+  .notice.error { color: #984f47; background: #fbefed; }
+  .notice.success { color: #3d704d; background: #edf7ed; }
+  .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; margin-bottom: 27px; }
+  .summary-card { display: grid; gap: 9px; padding: 17px 19px; }
+  .summary-card span { color: #87948a; font-size: 11px; }
+  .summary-card strong { color: #2f4a39; font: 600 25px "Space Grotesk", sans-serif; }
+  .task-section { margin-top: 10px; }
+  .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 14px; }
+  .section-heading h2 { margin: 0 0 5px; color: #34473b; font: 600 16px "Space Grotesk", sans-serif; }
+  .section-heading p { margin: 0; color: #89968d; font-size: 11px; }
+  .filter-label { display: flex; align-items: center; gap: 9px; color: #87948a; font-size: 10px; }
+  .filter-label select { min-height: 35px; padding: 0 28px 0 10px; border: 1px solid #e1e9df; border-radius: 8px; color: #52685a; background: #fff; font: inherit; }
+  .table-panel { padding: 0; overflow: hidden; }
+  .table-scroll { overflow-x: auto; }
+  .tasks-table { width: 100%; min-width: 930px; border-collapse: collapse; text-align: left; }
+  .tasks-table th { padding: 14px 13px; border-bottom: 1px solid #e9eee8; color: #93a096; background: #fafcf9; font-size: 9px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
+  .tasks-table td { padding: 14px 13px; border-bottom: 1px solid #edf1ec; color: #647469; font-size: 10px; vertical-align: middle; }
+  .tasks-table tbody tr:last-child td { border-bottom: 0; }
+  .tasks-table tbody tr:hover { background: #fbfdfb; }
+  .tasks-table .task-title-cell { min-width: 190px; max-width: 280px; }
+  .task-title-cell strong { display: block; color: #3f5747; font-size: 11px; font-weight: 650; }
+  .task-title-cell small { display: -webkit-box; overflow: hidden; margin-top: 5px; color: #97a39a; font-size: 9px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .executor-cell { color: #3e6048 !important; font-weight: 650; white-space: nowrap; }
+  .date-cell { white-space: nowrap; }
+  .status-select { min-height: 29px; padding: 0 22px 0 8px; border: 1px solid #e6ece5; border-radius: 7px; color: #77877b; background: #f7f9f6; font: inherit; font-size: 9px; }
+  .status-select.in_progress { color: #44754e; border-color: #d7e8d7; background: #edf7ed; }
+  .status-select.completed { color: #426e91; border-color: #dce8f0; background: #edf3f8; }
+  .status-select.blocked { color: #9a6551; border-color: #f0dfd6; background: #fbf1ed; }
+  .row-actions { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .row-actions button { min-height: 29px; padding: 0 8px; border: 1px solid #e2eae1; border-radius: 6px; color: #52765a; background: #fff; cursor: pointer; font-size: 9px; }
+  .row-actions button:hover { border-color: #cdddcf; background: #f1f7ef; }
+  .row-actions .delete-button { width: 29px; padding: 0; color: #a45e55; font-size: 17px; }
+  .row-actions button:disabled { opacity: .5; cursor: wait; }
+  .state-panel, .empty-state { padding: 34px; text-align: center; }
+  .state-panel { color: #87948a; font-size: 12px; }
+  .empty-icon { display: grid; width: 48px; height: 48px; margin: 0 auto 14px; place-items: center; border-radius: 14px; color: #4b7458; background: #edf5eb; font-size: 24px; }
+  .empty-state h3 { margin: 0 0 7px; color: #405747; font: 600 16px "Space Grotesk", sans-serif; }
+  .empty-state p { margin: 0 auto 14px; color: #8a968d; font-size: 11px; line-height: 1.6; }
+  .empty-state button { border: 0; cursor: pointer; }
+  .task-dialog { width: min(620px, calc(100% - 30px)); max-height: 88vh; overflow-y: auto; padding: 0; border: 1px solid #dfe8df; border-radius: 16px; color: #34473b; box-shadow: 0 24px 80px #172d1d30; }
+  .task-dialog::backdrop { background: #14251c70; backdrop-filter: blur(3px); }
+  .task-form { display: grid; gap: 14px; padding: 22px; }
+  .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 3px; }
+  .dialog-heading h2 { margin: 5px 0; color: #344b3c; font: 600 19px "Space Grotesk", sans-serif; }
+  .dialog-heading p { margin: 0; color: #87948a; font-size: 10px; line-height: 1.5; }
+  .dialog-close { width: 31px; height: 31px; flex: 0 0 auto; border: 0; border-radius: 8px; color: #7c8b80; background: #f3f6f2; cursor: pointer; font-size: 20px; }
+  .task-form label { display: grid; gap: 7px; color: #627568; font-size: 10px; font-weight: 650; }
+  .task-form label > span { display: inline; color: #b66a58; }
+  .task-form input, .task-form textarea, .task-form select { width: 100%; min-height: 39px; padding: 9px 11px; border: 1px solid #e0e8df; border-radius: 8px; outline: none; color: #405747; background: #fff; font: inherit; font-size: 11px; font-weight: 400; }
+  .task-form textarea { resize: vertical; }
+  .task-form input:focus, .task-form textarea:focus, .task-form select:focus { border-color: #9eb99f; box-shadow: 0 0 0 3px #dcebdc80; }
+  .assignment-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .form-hint { margin: -5px 0 0; color: #8a968d; font-size: 9px; }
+  .form-hint.warning { color: #9a7040; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 4px; padding-top: 14px; border-top: 1px solid #edf0ec; }
+  .dialog-actions .primary-link { min-height: 36px; border: 0; cursor: pointer; }
+  .dialog-actions .primary-link:disabled { opacity: .55; cursor: not-allowed; }
+  .secondary-button { min-height: 36px; padding: 0 13px; border: 1px solid #e2e9e1; border-radius: 8px; color: #66766b; background: #fff; cursor: pointer; font-size: 10px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+  @media (max-width: 760px) {
+    .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .section-heading { align-items: flex-start; flex-direction: column; }
+  }
+  @media (max-width: 560px) {
+    .page-heading { align-items: flex-start; flex-direction: column; }
+    .create-button { width: 100%; justify-content: center; }
+    .summary-grid { gap: 9px; }
+    .summary-card { padding: 14px; }
+    .summary-card strong { font-size: 21px; }
+    .assignment-grid { grid-template-columns: 1fr; }
+    .task-form { padding: 17px; }
+  }
+</style>
