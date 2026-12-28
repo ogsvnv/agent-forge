@@ -124,6 +124,26 @@ def test_create_github_repository_is_private_and_initialized_with_readme(monkeyp
     assert "12345678-1234-5678-1234-567812345678" in payload["description"]
 
 
+def test_create_github_repository_transliterates_cyrillic_project_name(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "test-secret")
+    created = {
+        "ssh_url": "git@github.com:ogsvnv/moy-proekt.git",
+        "html_url": "https://github.com/ogsvnv/moy-proekt",
+        "default_branch": "main",
+    }
+    with patch(
+        "dsh_worker.tasks._github_api_request",
+        side_effect=[{"login": "ogsvnv"}, created],
+    ) as request:
+        result = tasks._create_github_repository(
+            project_id="12345678-1234-5678-1234-567812345678",
+            project_name="Мой проект",
+        )
+
+    assert result == created
+    assert request.call_args_list[1].args[2]["name"] == "moy-proekt"
+
+
 def test_create_github_repository_reuses_repository_created_by_same_project(monkeypatch):
     project_id = "12345678-1234-5678-1234-567812345678"
     marker = f"Agent Forge project: {project_id}"

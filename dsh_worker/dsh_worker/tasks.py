@@ -49,6 +49,43 @@ def validate_repository_url(repository_url: str) -> str:
 GITHUB_API_URL = "https://api.github.com"
 HTTP_UNPROCESSABLE_ENTITY = 422
 HTTP_NOT_FOUND = 404
+CYRILLIC_TRANSLITERATION = str.maketrans(
+    {
+        "а": "a",
+        "б": "b",
+        "в": "v",
+        "г": "g",
+        "д": "d",
+        "е": "e",
+        "ё": "yo",
+        "ж": "zh",
+        "з": "z",
+        "и": "i",
+        "й": "y",
+        "к": "k",
+        "л": "l",
+        "м": "m",
+        "н": "n",
+        "о": "o",
+        "п": "p",
+        "р": "r",
+        "с": "s",
+        "т": "t",
+        "у": "u",
+        "ф": "f",
+        "х": "kh",
+        "ц": "ts",
+        "ч": "ch",
+        "ш": "sh",
+        "щ": "shch",
+        "ъ": "",
+        "ы": "y",
+        "ь": "",
+        "э": "e",
+        "ю": "yu",
+        "я": "ya",
+    }
+)
 
 
 class GitHubApiError(RuntimeError):
@@ -115,7 +152,8 @@ def _create_github_repository(
     if not isinstance(owner, str) or not owner:
         raise RuntimeError("GitHub API не вернул владельца аккаунта.")
 
-    base_name = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-")[:80].rstrip("-")
+    transliterated_name = project_name.casefold().translate(CYRILLIC_TRANSLITERATION)
+    base_name = re.sub(r"[^a-z0-9]+", "-", transliterated_name).strip("-")[:80].rstrip("-")
     project_suffix = re.sub(r"[^a-zA-Z0-9]", "", project_id)[:8].lower()
     if not base_name:
         base_name = f"agent-forge-{project_suffix}"
