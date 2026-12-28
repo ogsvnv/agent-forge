@@ -85,7 +85,7 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
     return fallback
 
 
-def _build_prompt(
+def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
     previous_steps: list[WorkflowStep],
