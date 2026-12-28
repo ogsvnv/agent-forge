@@ -33,20 +33,32 @@ class AgentDirectoryApiTests(TestCase):
         self.assertFalse(director.is_hired)
         self.assertFalse(AgentProfile.objects.filter(slug="hr").exists())
 
-    def test_agent_list_returns_profiles_and_task_counts(self):
+    def test_agent_list_returns_director_and_hired_employees(self):
         AgentTask.objects.create(agent=self.agent, title="Добавить endpoint")
 
         response = self.client.get(reverse("agents-list"))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()
-        self.assertEqual(len(payload["agents"]), 7)
-        developer = next(item for item in payload["agents"] if item["id"] == "developer")
-        self.assertEqual(developer["tasks_count"], 1)
-        self.assertTrue(developer["duties"])
-        self.assertTrue(developer["instructions"])
-        self.assertFalse(developer["is_hired"])
-        self.assertEqual(developer["avatar_url"], "")
+        self.assertEqual([item["id"] for item in payload["agents"]], ["director"])
+        director = payload["agents"][0]
+        self.assertEqual(director["tasks_count"], 0)
+        self.assertTrue(director["duties"])
+        self.assertTrue(director["instructions"])
+        self.assertFalse(director["is_hired"])
+        self.assertEqual(director["avatar_url"], "")
+
+    def test_hired_employee_is_added_to_directory(self):
+        self.client.post(
+            reverse("agents-list"),
+            data={"name": "Data Engineer", "role": "Инженер данных"},
+        )
+
+        response = self.client.get(reverse("agents-list"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        employee_ids = {item["id"] for item in response.json()["agents"]}
+        self.assertEqual(employee_ids, {"director", "data-engineer"})
 
     def test_hire_employee_saves_name_role_and_markdown_instructions(self):
         response = self.client.post(
