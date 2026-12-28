@@ -1,6 +1,26 @@
 """Persistent AI employee profiles and their manually managed tasks."""
 
 from django.db import models
+from django.db.models.functions import Lower
+
+
+class AgentPosition(models.Model):
+    """A reusable position in the company and, optionally, a workflow role."""
+
+    name = models.CharField(max_length=100)
+    workflow_key = models.CharField(max_length=40, blank=True, null=True, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("name",)
+        constraints = [
+            models.UniqueConstraint(Lower("name"), name="uniq_agent_position_name_ci"),
+        ]
+        verbose_name = "Должность"
+        verbose_name_plural = "Должности"
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class AgentProfile(models.Model):
@@ -10,6 +30,13 @@ class AgentProfile(models.Model):
     name = models.CharField(max_length=80)
     initials = models.CharField(max_length=4)
     role = models.CharField(max_length=100)
+    position = models.ForeignKey(
+        AgentPosition,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="employees",
+    )
     duties = models.TextField(blank=True)
     instructions = models.TextField(blank=True)
     avatar = models.FileField(upload_to="employee-avatars/", blank=True)

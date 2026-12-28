@@ -2,7 +2,7 @@
 
 from accounts.decorators import api_login_required
 from agents.models import AgentProfile
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
@@ -37,6 +37,9 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
+        "position_workflow_key": (
+            agent.position.workflow_key if agent.position_id else None
+        ),
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
         "is_on_vacation": agent.is_on_vacation,
@@ -57,8 +60,11 @@ def office_summary(request):
         .select_related("run")
         .order_by("-updated_at", "-created_at")
     )
-    profiles = AgentProfile.objects.filter(is_active=True).prefetch_related(
-        Prefetch("steps", queryset=active_steps, to_attr="active_steps")
+    profiles = (
+        AgentProfile.objects.filter(is_active=True)
+        .filter(Q(is_hired=True) | Q(slug="director"))
+        .select_related("position")
+        .prefetch_related(Prefetch("steps", queryset=active_steps, to_attr="active_steps"))
     )
     agents = [_serialize_agent(agent) for agent in profiles]
 
@@ -78,7 +84,10 @@ def office_summary(request):
             "source_label": source_labels.get(event.source, event.source),
             "created_at": event.created_at.isoformat(),
         }
-        for event in WorkflowEvent.objects.select_related("step__agent", "step__run")[:50]
+        for event in WorkflowEvent.objects.filter(
+            step__agent__is_hired=True,
+            step__agent__is_active=True,
+        ).select_related("step__agent", "step__run")[:50]
     ]
 
     return JsonResponse(

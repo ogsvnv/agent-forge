@@ -2,9 +2,16 @@
 
 from django.urls import path
 
-from agents.api import agent_detail, agent_list, agent_task_detail, agent_task_list
+from agents.api import (
+    agent_detail,
+    agent_list,
+    agent_task_detail,
+    agent_task_list,
+    position_list,
+)
 
 urlpatterns = [
+    path("positions/", position_list, name="agent-positions"),
     path("agents/", agent_list, name="agents-list"),
     path("agents/<slug:agent_slug>/", agent_detail, name="agent-detail"),
     path("agents/<slug:agent_slug>/tasks/", agent_task_list, name="agent-task-list"),

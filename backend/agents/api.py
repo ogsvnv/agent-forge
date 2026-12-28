@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from django.views.decorators.http import require_http_methods
 
-from agents.models import AgentProfile, AgentTask
+from agents.models import AgentPosition, AgentProfile, AgentTask
 
 MAX_TASK_TITLE_LENGTH = 160
 MAX_TASK_DESCRIPTION_LENGTH = 5000
@@ -57,6 +57,11 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
+        "position_id": agent.position_id,
+        "position_name": agent.position.name if agent.position_id else agent.role,
+        "position_workflow_key": (
+            agent.position.workflow_key if agent.position_id else None
+        ),
         "duties": agent.duties,
         "instructions": agent.instructions,
         "avatar_url": avatar_url,
@@ -100,6 +105,22 @@ def _employee_initials(name: str) -> str:
     parts = name.split()
     initials = "".join(part[0] for part in parts[:2]) if len(parts) > 1 else name[:2]
     return initials.upper()[:4]
+
+
+def _get_or_create_position(name: str) -> AgentPosition:
+    position = AgentPosition.objects.filter(name__iexact=name).first()
+    if position is not None:
+        return position
+    normalized_name = name.casefold()
+    existing = next(
+        (
+            item
+            for item in AgentPosition.objects.all()
+            if item.name.casefold() == normalized_name
+        ),
+        None,
+    )
+    return existing or AgentPosition.objects.create(name=name)
 
 
 @api_login_required
@@ -159,17 +180,23 @@ def agent_list(request):  # noqa: PLR0911
                     status=HTTPStatus.BAD_REQUEST,
                 )
 
-        last_order = AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
-        agent = AgentProfile.objects.create(
-            slug=_employee_slug(name),
-            name=name,
-            initials=_employee_initials(name),
-            role=role,
-            instructions=instructions,
-            is_hired=True,
-            sort_order=last_order + 10,
-            avatar=uploaded_avatar or "",
-        )
+        with transaction.atomic():
+            position = _get_or_create_position(role)
+            last_order = (
+                AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
+            )
+            agent = AgentProfile.objects.create(
+                slug=_employee_slug(name),
+                name=name,
+                initials=_employee_initials(name),
+                role=position.name,
+                position=position,
+                instructions=instructions,
+                is_hired=True,
+                sort_order=last_order + 10,
+                avatar=uploaded_avatar or "",
+            )
+            transaction.on_commit(_schedule_workflow_dispatch, robust=True)
         return JsonResponse(
             {"agent": _serialize_agent(agent)},
             status=HTTPStatus.CREATED,
@@ -177,10 +204,30 @@ def agent_list(request):  # noqa: PLR0911
 
     agents = (
         AgentProfile.objects.filter(is_active=True)
+        .select_related("position")
         .filter(Q(is_hired=True) | Q(slug="director"))
         .annotate(task_count=Count("tasks"))
     )
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
+
+
+@api_login_required
+@require_http_methods(["GET"])
+def position_list(request):
+    """Return the reusable position dictionary for the hiring form."""
+    positions = AgentPosition.objects.all()
+    return JsonResponse(
+        {
+            "positions": [
+                {
+                    "id": position.pk,
+                    "name": position.name,
+                    "workflow_key": position.workflow_key,
+                }
+                for position in positions
+            ]
+        }
+    )
 
 
 def _schedule_workflow_dispatch() -> None:

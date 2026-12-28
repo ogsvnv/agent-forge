@@ -4,7 +4,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from agents.models import AgentProfile
+from agents.models import AgentPosition, AgentProfile
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from projects.models import Project, ProjectStage
@@ -189,7 +189,56 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
     return "\n".join(lines)
 
 
-def _mark_stages_started(project: Project, stage_numbers: tuple[int, ...], message: str) -> None:
+def _available_agent_for_position(spec):
+    """Find an available hired employee assigned to a pipeline position."""
+    position = AgentPosition.objects.select_for_update().filter(
+        workflow_key=spec.agent_slug
+    ).first()
+    if position is None:
+        return None, f"Должность для этапа «{spec.title}» отсутствует в справочнике."
+
+    candidates = list(
+        AgentProfile.objects.select_for_update()
+        .filter(position=position, is_hired=True, is_active=True)
+        .order_by("sort_order", "name")
+    )
+    if not candidates:
+        return None, f"Не нанят сотрудник на должность «{position.name}»."
+
+    for candidate in candidates:
+        if candidate.is_on_vacation:
+            continue
+        if not WorkflowStep.objects.filter(
+            agent=candidate,
+            status__in=ACTIVE_STEP_STATUSES,
+        ).exists():
+            return candidate, None
+
+    if all(candidate.is_on_vacation for candidate in candidates):
+        return None, f"Все сотрудники на должности «{position.name}» находятся в отпуске."
+    return None, None
+
+
+def _block_project_stage(
+    run: WorkflowRun,
+    project: Project,
+    stage_numbers: tuple[int, ...],
+    message: str,
+) -> None:
+    run.status = WorkflowRun.Status.WAITING
+    run.save(update_fields=("status", "updated_at"))
+    ProjectStage.objects.filter(project=project, number__in=stage_numbers).update(
+        status=ProjectStage.Status.BLOCKED,
+        last_message=message[:2000],
+    )
+
+
+def _mark_stages_started(
+    project: Project,
+    stage_numbers: tuple[int, ...],
+    message: str,
+    agent: AgentProfile,
+) -> None:
     now = timezone.now()
     for stage in ProjectStage.objects.select_for_update().filter(
         project=project, number__in=stage_numbers
@@ -197,10 +246,19 @@ def _mark_stages_started(project: Project, stage_numbers: tuple[int, ...], messa
         if stage.status == ProjectStage.Status.COMPLETED:
             continue
         stage.status = ProjectStage.Status.IN_PROGRESS
+        stage.responsible_agent = agent
         stage.last_message = message[:2000]
         if stage.started_at is None:
             stage.started_at = now
-        stage.save(update_fields=("status", "last_message", "started_at", "updated_at"))
+        stage.save(
+            update_fields=(
+                "status",
+                "responsible_agent",
+                "last_message",
+                "started_at",
+                "updated_at",
+            )
+        )
 
 
 def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PLR0915
@@ -246,36 +304,15 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 ProjectStage.objects.filter(project=project, number=1).update(
                     status=ProjectStage.Status.PENDING, last_message=""
                 )
-            agent = (
-                AgentProfile.objects.select_for_update()
-                .filter(slug=spec.agent_slug, is_active=True)
-                .first()
-            )
+            agent, block_message = _available_agent_for_position(spec)
             if agent is None:
-                run.status = WorkflowRun.Status.FAILED
-                run.save(update_fields=("status", "updated_at"))
-                Project.objects.filter(pk=project.pk).update(
-                    status=Project.Status.ON_HOLD, updated_at=timezone.now()
-                )
-                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
-                    status=ProjectStage.Status.BLOCKED,
-                    last_message=f"Сотрудник {spec.agent_slug} не найден или отключён.",
-                )
-                return None
-            if agent.is_on_vacation:
-                run.status = WorkflowRun.Status.WAITING
-                run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(
-                    project=project,
-                    number__in=spec.stage_numbers,
-                ).update(
-                    status=ProjectStage.Status.BLOCKED,
-                    last_message=(
-                        f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
-                    ),
-                )
-                return None
-            if WorkflowStep.objects.filter(agent=agent, status__in=ACTIVE_STEP_STATUSES).exists():
+                if block_message:
+                    _block_project_stage(
+                        run,
+                        project,
+                        spec.stage_numbers,
+                        block_message,
+                    )
                 return None
             try:
                 if project.repository_url:
@@ -313,7 +350,10 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 )
                 step.save()
             _mark_stages_started(
-                project, spec.stage_numbers, f"{agent.name} получил задачу: {spec.title}."
+                project,
+                spec.stage_numbers,
+                f"{agent.name} получил задачу: {spec.title}.",
+                agent,
             )
             Project.objects.filter(pk=project.pk).update(
                 status=Project.Status.ACTIVE, updated_at=timezone.now()
@@ -339,6 +379,36 @@ def _dispatch_step(step_id: str) -> bool:
             if project is None:
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
+            if not agent.is_hired or not agent.is_active:
+                spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
+                if spec is None:
+                    return False
+                replacement, block_message = _available_agent_for_position(spec)
+                if replacement is None:
+                    if block_message:
+                        _block_project_stage(
+                            step.run,
+                            project,
+                            spec.stage_numbers,
+                            block_message,
+                        )
+                    return False
+                previous_steps = list(
+                    step.run.steps.filter(status=WorkflowStep.Status.SUCCEEDED)
+                    .select_related("agent")
+                    .order_by("sequence", "created_at")
+                )
+                step.agent = replacement
+                step.prompt = _build_prompt(
+                    step.run,
+                    spec,
+                    previous_steps,
+                    step.base_branch,
+                    str(step.pk),
+                    replacement,
+                )
+                step.save(update_fields=("agent", "prompt", "updated_at"))
+                agent = replacement
             if agent.is_on_vacation:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
                 if spec:
@@ -378,7 +448,10 @@ def _dispatch_step(step_id: str) -> bool:
             spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
             if spec:
                 _mark_stages_started(
-                    project, spec.stage_numbers, f"{agent.name} получил задачу: {step.title}."
+                    project,
+                    spec.stage_numbers,
+                    f"{agent.name} получил задачу: {step.title}.",
+                    agent,
                 )
             Project.objects.filter(pk=project.pk).update(
                 status=Project.Status.ACTIVE, updated_at=timezone.now()

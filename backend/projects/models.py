@@ -99,12 +99,6 @@ class Project(models.Model):
         with transaction.atomic():
             super().save(*args, **kwargs)
             if is_new:
-                agents = {
-                    agent.slug: agent
-                    for agent in AgentProfile.objects.filter(
-                        slug__in={stage[3] for stage in DEFAULT_PROJECT_STAGES}
-                    )
-                }
                 ProjectStage.objects.bulk_create(
                     [
                         ProjectStage(
@@ -112,9 +106,8 @@ class Project(models.Model):
                             number=number,
                             title=title,
                             description=description,
-                            responsible_agent=agents.get(agent_slug),
                         )
-                        for number, title, description, agent_slug in DEFAULT_PROJECT_STAGES
+                        for number, title, description, _agent_slug in DEFAULT_PROJECT_STAGES
                     ]
                 )
 
