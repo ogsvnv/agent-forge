@@ -113,7 +113,7 @@ def _prepare_repository(
         _git(
             "clone",
             "--depth",
-            "1",
+            "2",
             "--single-branch",
             "--branch",
             base_branch,

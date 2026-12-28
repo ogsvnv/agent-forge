@@ -33,6 +33,38 @@ def test_rejects_non_github_and_https_urls(repository_url):
         tasks.validate_repository_url(repository_url)
 
 
+def test_repository_clone_keeps_parent_commit_for_review(tmp_path):
+    workspace = tmp_path / "workspace"
+    repository = workspace / "repository"
+    with (
+        patch("dsh_worker.tasks._git", side_effect=["", ""]) as git,
+        patch("dsh_worker.tasks.subprocess.run") as run,
+    ):
+        run.return_value.stdout = ""
+        tasks._prepare_repository(
+            "git@github.com:owner/repository.git",
+            "main",
+            workspace,
+            repository,
+            "agent-forge/workflow-review",
+        )
+
+    clone_args = git.call_args_list[0].args
+    assert clone_args[:6] == (
+        "clone",
+        "--depth",
+        "2",
+        "--single-branch",
+        "--branch",
+        "main",
+    )
+    assert git.call_args_list[-1].args == (
+        "switch",
+        "-c",
+        "agent-forge/workflow-review",
+    )
+
+
 def test_execution_state_is_written_atomically_and_read_back(tmp_path):
     state_file = tmp_path / "execution.json"
     expected = {"status": "completed", "session_id": "workflow-step-1"}
