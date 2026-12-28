@@ -3,12 +3,14 @@
 import json
 import uuid
 from http import HTTPStatus
+from io import BytesIO
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
 from django.db import transaction
 from django.db.models import Count, Max, Q
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, QueryDict
+from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from django.views.decorators.http import require_http_methods
@@ -20,6 +22,17 @@ MAX_TASK_DESCRIPTION_LENGTH = 5000
 MAX_EMPLOYEE_NAME_LENGTH = 80
 MAX_EMPLOYEE_ROLE_LENGTH = 100
 MAX_INSTRUCTIONS_LENGTH = 50000
+MAX_DUTIES_LENGTH = 50000
+MAX_AVATAR_URL_LENGTH = 500
+PROFILE_FIELDS = (
+    "name",
+    "role",
+    "position_id",
+    "duties",
+    "instructions",
+    "avatar_url",
+    "remove_avatar",
+)
 MAX_AVATAR_SIZE = 2 * 1024 * 1024
 AVATAR_SIGNATURES = {
     ".jpg": b"\xff\xd8\xff",
@@ -103,6 +116,127 @@ def _employee_initials(name: str) -> str:
     parts = name.split()
     initials = "".join(part[0] for part in parts[:2]) if len(parts) > 1 else name[:2]
     return initials.upper()[:4]
+
+
+def _parse_bool(value) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
+        return value.strip().lower() == "true"
+    return None
+
+
+def _name_update(payload, updates: dict) -> str | None:
+    if "name" not in payload:
+        return None
+    name = payload["name"]
+    if not isinstance(name, str) or not name.strip():
+        return "Укажите имя сотрудника."
+    name = name.strip()
+    if len(name) > MAX_EMPLOYEE_NAME_LENGTH:
+        return f"Имя должно быть до {MAX_EMPLOYEE_NAME_LENGTH} символов."
+    updates["name"] = name
+    updates["initials"] = _employee_initials(name)
+    return None
+
+
+def _position_update(payload, updates: dict) -> str | None:
+    if "position_id" in payload:
+        try:
+            position_id = int(payload["position_id"])
+        except (TypeError, ValueError):
+            return "Некорректная должность."
+        position = AgentPosition.objects.filter(pk=position_id).first()
+        if position is None:
+            return "Должность не найдена."
+    elif "role" in payload:
+        role = payload["role"]
+        if not isinstance(role, str) or not role.strip():
+            return "Укажите должность сотрудника."
+        role = role.strip()
+        if len(role) > MAX_EMPLOYEE_ROLE_LENGTH:
+            return f"Должность должна быть до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
+        position = _get_or_create_position(role)
+    else:
+        return None
+    updates["position"] = position
+    updates["role"] = position.name
+    return None
+
+
+def _text_field_update(payload, field, limit, label, updates: dict) -> str | None:
+    if field not in payload:
+        return None
+    value = payload[field]
+    if not isinstance(value, str):
+        return f"{label} должна быть текстом."
+    if len(value) > limit:
+        return f"{label} не должна превышать {limit} символов."
+    updates[field] = value
+    return None
+
+
+def _profile_text_updates(payload, updates: dict) -> str | None:
+    """Validate name, position, duties and instructions; return an error or None."""
+    for updater in (
+        lambda: _name_update(payload, updates),
+        lambda: _position_update(payload, updates),
+        lambda: _text_field_update(
+            payload, "duties", MAX_DUTIES_LENGTH, "Должностные обязанности", updates
+        ),
+        lambda: _text_field_update(
+            payload, "instructions", MAX_INSTRUCTIONS_LENGTH, "Инструкция", updates
+        ),
+    ):
+        error = updater()
+        if error:
+            return error
+    return None
+
+
+def _profile_avatar_updates(payload, uploaded_avatar, updates: dict) -> str | None:
+    """Validate avatar fields; return an error or None."""
+    remove_avatar = None
+    if "remove_avatar" in payload:
+        remove_avatar = _parse_bool(payload["remove_avatar"])
+        if remove_avatar is None:
+            return "Некорректное значение remove_avatar."
+
+    if "avatar_url" in payload:
+        value = payload["avatar_url"]
+        if not isinstance(value, str):
+            return "Ссылка на аватар должна быть текстом."
+        value = value.strip()
+        if len(value) > MAX_AVATAR_URL_LENGTH:
+            return "Ссылка на аватар слишком длинная."
+        if value and not value.startswith(("http://", "https://")):
+            return "Ссылка на аватар должна начинаться с http:// или https://."
+        updates["avatar_url"] = value
+
+    if uploaded_avatar:
+        avatar_error = _validate_avatar(uploaded_avatar)
+        if avatar_error:
+            return avatar_error
+        updates["avatar"] = uploaded_avatar
+        updates["avatar_url"] = ""
+    elif remove_avatar:
+        updates["avatar"] = ""
+        updates["avatar_url"] = ""
+    elif "avatar_url" in updates:
+        updates["avatar"] = ""
+    return None
+
+
+def _profile_updates(payload, uploaded_avatar) -> tuple[str | None, dict]:
+    """Validate profile edit fields and return (error, updates)."""
+    updates: dict = {}
+    error = _profile_text_updates(payload, updates)
+    if error:
+        return error, {}
+    error = _profile_avatar_updates(payload, uploaded_avatar, updates)
+    if error:
+        return error, {}
+    return None, updates
 
 
 def _get_or_create_position(name: str) -> AgentPosition:
@@ -229,6 +363,64 @@ def _schedule_workflow_dispatch() -> None:
     dispatch_project_workflows.delay()
 
 
+def _parse_patch_payload(request) -> tuple[dict | QueryDict, object | None] | None:
+    """Parse a PATCH body as JSON or form data; return None if malformed."""
+    if request.content_type == "application/json":
+        payload = _parse_payload(request)
+        return (payload, None) if payload is not None else None
+    # Django populates request.POST/FILES only for POST, so parse
+    # form-encoded PATCH bodies explicitly.
+    if request.content_type in (
+        "multipart/form-data",
+        "application/x-www-form-urlencoded",
+    ):
+        try:
+            payload, uploaded_files = request.parse_file_upload(request.META, BytesIO(request.body))
+        except (MultiPartParserError, UnicodeDecodeError, ValueError):
+            return None
+        return payload, uploaded_files.get("avatar")
+    return QueryDict(), None
+
+
+def _update_vacation(agent, is_on_vacation):
+    """Toggle vacation and return the serialized profile response."""
+    with transaction.atomic():
+        agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+        agent.is_on_vacation = is_on_vacation
+        agent.save(update_fields=("is_on_vacation", "updated_at"))
+        if not is_on_vacation:
+            transaction.on_commit(_schedule_workflow_dispatch, robust=True)
+
+    detail = (
+        "Отпуск включён. Текущее задание завершится, новые задания назначаться не будут."
+        if is_on_vacation
+        else "Сотрудник вернулся из отпуска. Ожидающие задания снова доступны."
+    )
+    return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True), "detail": detail})
+
+
+def _update_profile(agent, payload, uploaded_avatar):
+    """Apply validated profile edits and return the serialized profile."""
+    error, updates = _profile_updates(payload, uploaded_avatar)
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+    if not updates:
+        return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True)})
+
+    old_avatar_name = agent.avatar.name if agent.avatar else ""
+    old_avatar_storage = agent.avatar.storage if agent.avatar else None
+    with transaction.atomic():
+        agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+        for field, value in updates.items():
+            setattr(agent, field, value)
+        agent.save(update_fields=(*updates, "updated_at"))
+        if "avatar" in updates and old_avatar_name:
+            new_avatar_name = agent.avatar.name if agent.avatar else ""
+            if new_avatar_name != old_avatar_name and old_avatar_storage is not None:
+                transaction.on_commit(lambda: old_avatar_storage.delete(old_avatar_name))
+    return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True)})
+
+
 @api_login_required
 @require_http_methods(["GET", "PATCH", "DELETE"])
 def agent_detail(request, agent_slug):
@@ -239,61 +431,61 @@ def agent_detail(request, agent_slug):
         is_active=True,
     )
     if request.method == "PATCH":
-        payload = _parse_payload(request)
-        if payload is None or not isinstance(payload.get("is_on_vacation"), bool):
+        parsed = _parse_patch_payload(request)
+        if parsed is None:
             return JsonResponse(
-                {"detail": "Передайте логическое значение is_on_vacation."},
+                {"detail": "Переданы некорректные данные."},
                 status=HTTPStatus.BAD_REQUEST,
             )
-
-        is_on_vacation = payload["is_on_vacation"]
-        with transaction.atomic():
-            agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
-            agent.is_on_vacation = is_on_vacation
-            agent.save(update_fields=("is_on_vacation", "updated_at"))
-            if not is_on_vacation:
-                transaction.on_commit(_schedule_workflow_dispatch, robust=True)
-
-        detail = (
-            "Отпуск включён. Текущее задание завершится, новые задания назначаться не будут."
-            if is_on_vacation
-            else "Сотрудник вернулся из отпуска. Ожидающие задания снова доступны."
+        payload, uploaded_avatar = parsed
+        has_profile_edit = any(field in payload for field in PROFILE_FIELDS) or bool(
+            uploaded_avatar
         )
-        return JsonResponse(
-            {"agent": _serialize_agent(agent, include_tasks=True), "detail": detail}
-        )
+        if not has_profile_edit:
+            if not isinstance(payload.get("is_on_vacation"), bool):
+                return JsonResponse(
+                    {"detail": "Передайте логическое значение is_on_vacation."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            return _update_vacation(agent, payload["is_on_vacation"])
+        return _update_profile(agent, payload, uploaded_avatar)
 
     if request.method == "DELETE":
-        if not agent.is_hired:
-            return JsonResponse(
-                {"detail": "Системных сотрудников и директора нельзя уволить."},
-                status=HTTPStatus.FORBIDDEN,
-            )
-
-        from workflows.events import ACTIVE_STEP_STATUSES  # noqa: PLC0415
-
-        if agent.steps.filter(status__in=ACTIVE_STEP_STATUSES).exists():
-            return JsonResponse(
-                {
-                    "detail": (
-                        "Нельзя уволить сотрудника, пока у него есть активная задача workflow. "
-                        "Сначала завершите или отмените её."
-                    )
-                },
-                status=HTTPStatus.CONFLICT,
-            )
-
-        avatar_name = agent.avatar.name if agent.avatar else ""
-        avatar_storage = agent.avatar.storage if agent.avatar else None
-        with transaction.atomic():
-            # Remove workflow history first because WorkflowStep protects its employee.
-            agent.steps.all().delete()
-            agent.delete()
-            if avatar_name and avatar_storage is not None:
-                transaction.on_commit(lambda: avatar_storage.delete(avatar_name))
-        return HttpResponse(status=HTTPStatus.NO_CONTENT)
+        return _delete_agent(agent)
 
     return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True)})
+
+
+def _delete_agent(agent):
+    """Dismiss an employee, removing workflow history and the avatar file."""
+    if not agent.is_hired:
+        return JsonResponse(
+            {"detail": "Системных сотрудников и директора нельзя уволить."},
+            status=HTTPStatus.FORBIDDEN,
+        )
+
+    from workflows.events import ACTIVE_STEP_STATUSES  # noqa: PLC0415
+
+    if agent.steps.filter(status__in=ACTIVE_STEP_STATUSES).exists():
+        return JsonResponse(
+            {
+                "detail": (
+                    "Нельзя уволить сотрудника, пока у него есть активная задача workflow. "
+                    "Сначала завершите или отмените её."
+                )
+            },
+            status=HTTPStatus.CONFLICT,
+        )
+
+    avatar_name = agent.avatar.name if agent.avatar else ""
+    avatar_storage = agent.avatar.storage if agent.avatar else None
+    with transaction.atomic():
+        # Remove workflow history first because WorkflowStep protects its employee.
+        agent.steps.all().delete()
+        agent.delete()
+        if avatar_name and avatar_storage is not None:
+            transaction.on_commit(lambda: avatar_storage.delete(avatar_name))
+    return HttpResponse(status=HTTPStatus.NO_CONTENT)
 
 
 @api_login_required
