@@ -1,9 +1,10 @@
 """Tests for the authenticated DSH Worker HTTP client."""
 
 import json
+from http import HTTPStatus
 from io import BytesIO
-from urllib.error import HTTPError
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import pytest
 
@@ -79,9 +80,11 @@ def test_worker_api_client_does_not_retry_client_errors(monkeypatch):
         {},
         BytesIO(b'{"detail":"lease lost"}'),
     )
-    with patch("dsh_worker.api.urlopen", side_effect=error) as urlopen:
-        with pytest.raises(WorkerApiError, match="lease lost") as raised:
-            client.heartbeat(step_id="step-1", worker_id="worker-1")
+    with (
+        patch("dsh_worker.api.urlopen", side_effect=error) as urlopen,
+        pytest.raises(WorkerApiError, match="lease lost") as raised,
+    ):
+        client.heartbeat(step_id="step-1", worker_id="worker-1")
 
-    assert raised.value.status_code == 409
+    assert raised.value.status_code == HTTPStatus.CONFLICT
     urlopen.assert_called_once()

@@ -15,6 +15,9 @@ from workflows.events import WorkerLeaseLost, record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowStep
 
 MAX_REQUEST_BYTES = 1_048_576
+MAX_WORKER_ID_LENGTH = 120
+MAX_EVENT_MESSAGE_LENGTH = 2000
+MAX_EVENT_ID_LENGTH = 255
 SUPPORTED_EVENT_TYPES = frozenset(
     {
         "dsh.started",
@@ -79,7 +82,11 @@ def _read_json(request):
 
 def _validate_worker_id(payload):
     worker_id = payload.get("worker_id")
-    if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 120:
+    if (
+        not isinstance(worker_id, str)
+        or not worker_id.strip()
+        or len(worker_id) > MAX_WORKER_ID_LENGTH
+    ):
         return None
     return worker_id
 
@@ -87,7 +94,7 @@ def _validate_worker_id(payload):
 @csrf_exempt
 @require_POST
 @dsh_worker_required
-def worker_event(request, step_id):
+def worker_event(request, step_id):  # noqa: PLR0911
     """Accept a versioned DSH event and apply it through the workflow service."""
     payload, error = _read_json(request)
     if error:
@@ -102,12 +109,16 @@ def worker_event(request, step_id):
         return JsonResponse({"detail": "Поле worker_id обязательно."}, status=400)
     if not isinstance(event_type, str) or event_type not in SUPPORTED_EVENT_TYPES:
         return JsonResponse({"detail": "Неподдерживаемый тип события."}, status=400)
-    if not isinstance(message, str) or len(message) > 2000:
+    if not isinstance(message, str) or len(message) > MAX_EVENT_MESSAGE_LENGTH:
         return JsonResponse(
             {"detail": "Поле message должно содержать не более 2000 символов."},
             status=400,
         )
-    if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 255:
+    if (
+        not isinstance(event_id, str)
+        or not event_id.strip()
+        or len(event_id) > MAX_EVENT_ID_LENGTH
+    ):
         return JsonResponse(
             {"detail": "Поле event_id обязательно и не должно превышать 255 символов."},
             status=400,

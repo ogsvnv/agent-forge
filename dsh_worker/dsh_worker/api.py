@@ -3,8 +3,11 @@
 import json
 import os
 import time
+from http import HTTPStatus
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+MAX_REQUEST_ATTEMPTS = 3
 
 
 class WorkerApiError(RuntimeError):
@@ -43,7 +46,7 @@ class WorkerApiClient:
             method="POST",
         )
         last_error = None
-        for attempt in range(3):
+        for attempt in range(MAX_REQUEST_ATTEMPTS):
             try:
                 with urlopen(request, timeout=self.timeout) as response:
                     response_body = response.read()
@@ -61,20 +64,23 @@ class WorkerApiClient:
                 except (json.JSONDecodeError, AttributeError):
                     details = "Worker API request failed."
                 error = WorkerApiError(str(details), status_code=exc.code)
-                if exc.code < 500 or attempt == 2:
+                if (
+                    exc.code < HTTPStatus.INTERNAL_SERVER_ERROR
+                    or attempt == MAX_REQUEST_ATTEMPTS - 1
+                ):
                     raise error from exc
                 last_error = error
             except (URLError, TimeoutError, OSError) as exc:
                 last_error = WorkerApiError(
                     f"Worker API недоступен: {type(exc).__name__}"
                 )
-                if attempt == 2:
+                if attempt == MAX_REQUEST_ATTEMPTS - 1:
                     raise last_error from exc
-            if attempt < 2:
+            if attempt < MAX_REQUEST_ATTEMPTS - 1:
                 time.sleep(2**attempt)
         raise last_error or WorkerApiError("Worker API request failed.")
 
-    def send_event(
+    def send_event(  # noqa: PLR0913
         self,
         *,
         step_id: str,

@@ -11,7 +11,7 @@ def _client() -> WorkerApiClient:
     return WorkerApiClient()
 
 
-def report_event(
+def report_event(  # noqa: PLR0913
     *,
     step_id: str,
     worker_id: str,
