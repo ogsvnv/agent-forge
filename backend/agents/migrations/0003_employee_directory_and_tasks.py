@@ -1,6 +1,5 @@
 """Add employee duties, avatars, HR, and personal task tracking."""
 
-import django.db.models.deletion
 from django.db import migrations, models
 
 
@@ -106,7 +105,7 @@ class Migration(migrations.Migration):
                 (
                     "agent",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
+                        on_delete=models.CASCADE,
                         related_name="tasks",
                         to="agents.agentprofile",
                     ),
