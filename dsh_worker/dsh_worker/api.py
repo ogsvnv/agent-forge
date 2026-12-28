@@ -73,9 +73,7 @@ class WorkerApiClient:
                 else:
                     details = "Worker API request failed."
                     error_code = None
-                error = WorkerApiError(
-                    str(details), status_code=exc.code, code=error_code
-                )
+                error = WorkerApiError(str(details), status_code=exc.code, code=error_code)
                 if (
                     exc.code < HTTPStatus.INTERNAL_SERVER_ERROR
                     or attempt == MAX_REQUEST_ATTEMPTS - 1
