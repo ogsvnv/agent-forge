@@ -69,6 +69,7 @@ def validate_base_branch(branch: str) -> str:
 
 
 def _latest_branch(step: WorkflowStep, fallback: str) -> str:
+    """Return the branch reported by the DSH employee, if available."""
     event = (
         step.events.filter(source=WorkflowEvent.Source.DSH, event_type="dsh.completed")
         .order_by("-created_at")
@@ -76,12 +77,21 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
     )
     if event and isinstance(event.payload, dict):
         branch = event.payload.get("branch")
+        if not isinstance(branch, str):
+            metadata = event.payload.get("agent_result")
+            branch = metadata.get("branch") if isinstance(metadata, dict) else None
         if isinstance(branch, str) and branch:
             return branch
     return fallback
 
 
-def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) -> str:
+def _build_prompt(
+    run: WorkflowRun,
+    spec,
+    previous_steps: list[WorkflowStep],
+    base_branch: str,
+    step_id: str,
+) -> str:
     project = run.project
     lines = [
         f"Проект: {project.name}",
@@ -89,9 +99,10 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
         (
             f"GitHub repository: {project.repository_url}"
             if project.repository_url
-            else "GitHub repository: будет создан Project Manager на этом этапе"
+            else "GitHub repository: пока не создан"
         ),
-        f"Основная ветка: {project.default_branch}",
+        f"Ветка-основа: {base_branch}",
+        f"ID задания Agent Forge: {step_id}",
         "",
         f"Твоя роль: {spec.agent_slug}.",
         f"Задача: {spec.title}.",
@@ -106,24 +117,65 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
             lines.extend(
                 [
                     f"\n### {previous.agent.name}: {previous.title}",
-                    f"Ветка: {_latest_branch(previous, project.default_branch)}",
+                    f"Рабочая ветка: {_latest_branch(previous, project.default_branch)}",
                     result[:10000],
                 ]
             )
+
     lines.extend(
         [
             "",
-            "ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА:",
-            "1. Перед работой прочитай AGENTS.md и относящиеся к задаче инструкции.",
-            "2. Уважай архитектуру, стиль и обратную совместимость репозитория.",
+            "ПРАВИЛА:",
+            "1. Выполняй поручение самостоятельно средствами DSH и его инструментов.",
+            "2. Agent Forge и DSH Worker только передают задание и принимают результат. "
+            "Они не выполняют Git/GitHub-команды, не клонируют репозиторий и не создают commits.",
             "3. Не раскрывай секреты, токены, приватные ключи и содержимое .env.",
-            "4. Не изменяй основную ветку, не выполняй merge и не публикуй в production.",
-            "5. Описывай только реально выполненные действия и результаты проверок.",
-            "6. В конце дай краткий отчёт на русском языке.",
+            "4. Не сообщай о выполнении действий, которые фактически не выполнены.",
+            "5. В конце дай краткий отчёт на русском языке.",
+            "",
+            "РАБОТА С GITHUB И GIT:",
+            (
+                "6. Репозиторий ещё не создан. Ты Project Manager. В текущей пустой рабочей "
+                "директории создай README.md, затем выполни git init -b main, настрой локальные "
+                "git user.name и user.email, создай первый commit. После этого создай приватный "
+                "репозиторий через GitHub CLI: gh repo create <repo-name> --private --source=. "
+                "--remote=origin --push. Для авторизации используй уже доступный в окружении "
+                "GITHUB_TOKEN. Не печатай токен. Получи фактический URL репозитория и default branch."
+                if not project.repository_url and spec.key == "intake"
+                else (
+                    f"6. Клонируй {project.repository_url or 'указанный GitHub repository'} "
+                    f"в текущую пустую рабочую директорию из ветки {base_branch}."
+                    if project.repository_url
+                    else
+                    "6. Репозиторий не указан. Не выдумывай URL; сообщи о блокере."
+                )
+            ),
+            (
+                f"7. Создай рабочую ветку agent-forge/workflow-{step_id}. "
+                "Выполни постановку Project Manager, оформи README как паспорт проекта, "
+                "создай commit и отправь рабочую ветку в GitHub. Не изменяй основную ветку."
+                if spec.key == "intake"
+                else (
+                    f"7. Создай рабочую ветку agent-forge/workflow-{step_id}. "
+                    "Реализуй согласованный план, запусти проверки, создай commit и отправь "
+                    "рабочую ветку в GitHub. Не изменяй основную ветку."
+                    if spec.key == "implementation"
+                    else
+                    "7. Работай с репозиторием только для чтения. Верни анализ, план, ревью, "
+                    "результат QA или итоговый отчёт согласно своей роли. Не создавай commits."
+                )
+            ),
+            "8. Если выполнял Git-команды, проверь фактическую ветку и commit SHA. "
+            "Для read-only роли укажи ветку-основу и текущий commit SHA.",
+            "",
+            "ФОРМАТ МАШИННОГО РЕЗУЛЬТАТА:",
+            "В конце ответа добавь одну строку с JSON-комментарием:",
+            '<!-- AGENT_FORGE_RESULT: {"repository_url": null, "default_branch": null, '
+            '"branch": null, "commit_sha": null} -->',
+            "Укажи фактические значения repository_url, default_branch, branch и commit_sha. "
+            "Если значение неизвестно, используй null. Не включай секреты.",
         ]
     )
-    if spec.output_contract:
-        lines.extend(["", "ФОРМАТ РЕЗУЛЬТАТА:", spec.output_contract])
     return "\n".join(lines)
 
 
@@ -221,15 +273,18 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 _latest_branch(previous_steps[-1], base_branch) if previous_steps else base_branch
             )
             with transaction.atomic():
-                step = WorkflowStep.objects.create(
+                step = WorkflowStep(
                     run=run,
                     agent=agent,
                     key=spec.key,
                     title=spec.title,
                     sequence=spec.sequence,
-                    prompt=_build_prompt(run, spec, previous_steps),
                     base_branch=previous_branch,
                 )
+                step.prompt = _build_prompt(
+                    run, spec, previous_steps, previous_branch, str(step.pk)
+                )
+                step.save()
             _mark_stages_started(
                 project, spec.stage_numbers, f"{agent.name} получил задачу: {spec.title}."
             )
@@ -257,14 +312,6 @@ def _dispatch_step(step_id: str) -> bool:
             if project is None:
                 return False
 
-            create_repository = not bool(project.repository_url)
-            if create_repository and step.key != "intake":
-                raise ValueError("Only the Project Manager intake step may create a repository.")
-            repository_url = (
-                normalize_github_repository_url(project.repository_url)
-                if project.repository_url
-                else ""
-            )
             record_workflow_event(
                 step_id=step.pk,
                 source=WorkflowEvent.Source.SYSTEM,
@@ -276,14 +323,8 @@ def _dispatch_step(step_id: str) -> bool:
             )
             task_id = enqueue_dsh_execution(
                 step_id=str(step.pk),
-                repository_url=repository_url,
-                base_branch=step.base_branch,
                 prompt=step.prompt,
                 task_id=f"workflow-step-{step.pk}",
-                create_repository=create_repository,
-                project_id=str(project.pk),
-                project_name=project.name,
-                project_description=project.description,
             )
             WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
                 celery_task_id=task_id,
