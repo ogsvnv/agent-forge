@@ -118,9 +118,7 @@ class AgentDirectoryApiTests(TestCase):
             description="Реализовать REST endpoint.",
         )
 
-        response = self.client.get(
-            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug})
-        )
+        response = self.client.get(reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["agent"]

@@ -292,9 +292,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                     sequence=spec.sequence,
                     base_branch=previous_branch,
                 )
-                step.prompt = _build_prompt(
-                    run, spec, previous_steps, previous_branch, step
-                )
+                step.prompt = _build_prompt(run, spec, previous_steps, previous_branch, step)
                 step.save()
             _mark_stages_started(
                 project, spec.stage_numbers, f"{agent.name} получил задачу: {spec.title}."

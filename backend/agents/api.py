@@ -49,9 +49,7 @@ def _serialize_task(task: AgentTask) -> dict:
 
 
 def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dict:
-    task_count = (
-        agent.task_count if hasattr(agent, "task_count") else agent.tasks.count()
-    )
+    task_count = agent.task_count if hasattr(agent, "task_count") else agent.tasks.count()
     avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
     payload = {
         "id": agent.slug,
@@ -125,10 +123,7 @@ def _create_employee(request) -> AgentProfile:
     instructions = instructions.strip()
     if not name or not role:
         raise ValueError("Укажите имя и должность сотрудника.")
-    if (
-        len(name) > MAX_EMPLOYEE_NAME_LENGTH
-        or len(role) > MAX_EMPLOYEE_ROLE_LENGTH
-    ):
+    if len(name) > MAX_EMPLOYEE_NAME_LENGTH or len(role) > MAX_EMPLOYEE_ROLE_LENGTH:
         raise ValueError(
             f"Имя должно быть до {MAX_EMPLOYEE_NAME_LENGTH}, "
             f"а должность — до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
@@ -167,9 +162,7 @@ def agent_list(request):
             status=HTTPStatus.CREATED,
         )
 
-    agents = AgentProfile.objects.filter(is_active=True).annotate(
-        task_count=Count("tasks")
-    )
+    agents = AgentProfile.objects.filter(is_active=True).annotate(task_count=Count("tasks"))
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
 
 
@@ -212,10 +205,7 @@ def agent_task_list(request, agent_slug):
             {"detail": "Укажите название задачи."},
             status=HTTPStatus.BAD_REQUEST,
         )
-    if (
-        len(title) > MAX_TASK_TITLE_LENGTH
-        or len(description) > MAX_TASK_DESCRIPTION_LENGTH
-    ):
+    if len(title) > MAX_TASK_TITLE_LENGTH or len(description) > MAX_TASK_DESCRIPTION_LENGTH:
         return JsonResponse(
             {
                 "detail": (
