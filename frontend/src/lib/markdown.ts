@@ -1,4 +1,4 @@
-"""Small, safe Markdown renderer for employee instruction previews."""
+/** Small, safe Markdown renderer for employee instruction previews. */
 
 
 function escapeHtml(value: string): string {
