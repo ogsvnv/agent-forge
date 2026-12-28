@@ -203,7 +203,7 @@ def agent_detail(request, agent_slug):
                 status=HTTPStatus.FORBIDDEN,
             )
 
-        from workflows.events import ACTIVE_STEP_STATUSES
+        from workflows.events import ACTIVE_STEP_STATUSES  # noqa: PLC0415
 
         if agent.steps.filter(status__in=ACTIVE_STEP_STATUSES).exists():
             return JsonResponse(
