@@ -267,9 +267,6 @@
           <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse">
             <path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/>
           </pattern>
-          <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%">
-            <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/>
-          </filter>
         </defs>
         <rect
           x="18"
@@ -308,15 +305,6 @@
             onclick={() => selectAgent(agent.id)}
             onkeydown={(event) => handleStationKeydown(event, agent.id)}
           >
-            <rect
-              class="desk-top"
-              x="0"
-              y="0"
-              width="260"
-              height="90"
-              rx="10"
-              filter="url(#desk-shadow)"
-            />
             <circle class="chair" cx="130" cy="132" r="34"/>
             {#if agent.avatar_url}
               <clipPath id={"avatar-clip-" + agent.id}>
@@ -336,7 +324,7 @@
               <circle class="avatar-placeholder" cx="130" cy="132" r="29"/>
               <text class="avatar-initials" x="130" y="138">{agent.initials}</text>
             {/if}
-            <circle class="station-dot" cx="242" cy="12" r="7"/>
+            <circle class="station-dot" cx="158" cy="108" r="7"/>
             <text class="station-name" x="130" y="181">{agent.name}</text>
             <text class="station-role" x="130" y="201">{agent.role}</text>
             <text class="station-status" x="130" y="219">{agent.status}</text>
@@ -492,10 +480,11 @@
   .map-viewport { overflow: auto; padding: 11px; background: #fafbf9; }
   .floor-svg { display: block; width: 100%; min-width: 660px; height: auto; transform-origin: top center; transition: transform .18s ease; }
   .station { cursor: pointer; transition: opacity .18s ease; }
-  .station:hover .desk-top, .station.selected .desk-top { stroke: #67a47e; stroke-width: 2.4; }
-  .station.selected .avatar-ring { stroke: #27765a; stroke-width: 3; }
+  .station:hover .avatar-outline,
+  .station.selected .avatar-outline,
+  .station:hover .avatar-placeholder,
+  .station.selected .avatar-placeholder { stroke: #67a47e; stroke-width: 3.2; }
   .station.is-hidden, .team-row.is-hidden { opacity: .14; pointer-events: none; }
-  .desk-top { fill: #fff; stroke: #dbe2dc; stroke-width: 1.4; }
   .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1.2; }
   .avatar-placeholder { fill: #477d60; stroke: #fff; stroke-width: 2.5; }
   .avatar-outline { fill: none; stroke: #fff; stroke-width: 2.5; pointer-events: none; }
