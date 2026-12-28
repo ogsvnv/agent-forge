@@ -126,7 +126,6 @@ class WorkerApiClient:
             raise WorkerApiError("Worker API вернул некорректный список очистки.")
         return step_ids
 
-
     def acknowledge_workspace_cleanup(self, step_ids: list[str]) -> int:
         """Acknowledge filesystem cleanup for a batch of terminal workflow steps."""
         response = self._post(

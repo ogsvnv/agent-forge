@@ -249,7 +249,6 @@ def test_celery_task_has_graceful_and_hard_time_limits():
     assert tasks.execute_workflow_step.time_limit == soft_limit + TIME_LIMIT_GRACE_SECONDS
 
 
-
 def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypatch):
     step_id = str(uuid.uuid4())
     workspaces = tmp_path / "workspaces"

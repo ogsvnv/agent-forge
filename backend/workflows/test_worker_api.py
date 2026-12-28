@@ -297,7 +297,6 @@ class DshWorkerApiTests(TestCase):
         )
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
 
-
     def test_cleanup_complete_marks_only_terminal_steps(self):
         old = timezone.now() - timedelta(days=8)
         succeeded = WorkflowStep.objects.create(
@@ -308,12 +307,24 @@ class DshWorkerApiTests(TestCase):
             status=WorkflowStep.Status.SUCCEEDED,
             finished_at=old,
         )
+        recent_failed = WorkflowStep.objects.create(
+            run=WorkflowRun.objects.create(title="Recent failed run"),
+            agent=self.step.agent,
+            key="cleanup-ack-recent-failure",
+            title="Recent failure",
+            status=WorkflowStep.Status.FAILED,
+            finished_at=timezone.now() - timedelta(days=2),
+        )
 
         response = self.post(
             reverse("dsh-worker-cleanup-complete"),
             {
                 "schema_version": "1.0",
-                "step_ids": [str(succeeded.pk), str(self.step.pk)],
+                "step_ids": [
+                    str(succeeded.pk),
+                    str(recent_failed.pk),
+                    str(self.step.pk),
+                ],
             },
         )
 
@@ -322,6 +333,8 @@ class DshWorkerApiTests(TestCase):
         succeeded.refresh_from_db()
         self.step.refresh_from_db()
         self.assertIsNotNone(succeeded.workspace_cleaned_at)
+        recent_failed.refresh_from_db()
+        self.assertIsNone(recent_failed.workspace_cleaned_at)
         self.assertIsNone(self.step.workspace_cleaned_at)
 
         candidates = self.post(
