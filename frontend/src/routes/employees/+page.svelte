@@ -190,7 +190,7 @@
   .employee-identity strong { overflow: hidden; color: #3e5546; font: 600 14px "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
   .employee-identity small { overflow: hidden; color: #87948a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
   .open-profile { color: #9aa79e; font-size: 15px; }
-  .employee-summary { display: -webkit-box; min-height: 48px; overflow: hidden; margin: 15px 0 14px; color: #7d8b81; font-size: 10px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+  .employee-summary { display: -webkit-box; min-height: 48px; overflow: hidden; margin: 15px 0 14px; color: #7d8b81; font-size: 10px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .employee-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid #edf0ec; }
   .task-count { color: #95a198; font-size: 9px; }
   .task-count strong { color: #54745a; font-size: 11px; }
