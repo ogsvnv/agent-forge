@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from projects.models import Project, ProjectStage
+from projects.models import Project, ProjectStage, ProjectTask
 
 
 class ProjectStageInline(admin.TabularInline):
@@ -40,3 +40,13 @@ class ProjectStageAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(ProjectTask)
+class ProjectTaskAdmin(admin.ModelAdmin):
+    """Manage company-wide tasks and their assignments."""
+
+    list_display = ("title", "project", "position", "executor", "status", "updated_at")
+    list_filter = ("status", "position", "project")
+    search_fields = ("title", "description", "executor__name", "project__name")
+    readonly_fields = ("created_at", "updated_at")

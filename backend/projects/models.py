@@ -3,7 +3,7 @@
 
 import uuid
 
-from agents.models import AgentProfile
+from agents.models import AgentPosition, AgentProfile
 from django.db import models, transaction
 from django.db.models import Q
 
@@ -153,3 +153,48 @@ class ProjectStage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.project}: {self.number}. {self.title}"
+
+
+class ProjectTask(models.Model):
+    """A company-wide task assigned to an employee in a specific position."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "В плане"
+        IN_PROGRESS = "in_progress", "В работе"
+        COMPLETED = "completed", "Выполнена"
+        BLOCKED = "blocked", "Заблокирована"
+
+    project = models.ForeignKey(
+        Project,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="tasks",
+    )
+    title = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    position = models.ForeignKey(
+        AgentPosition,
+        on_delete=models.PROTECT,
+        related_name="project_tasks",
+    )
+    executor = models.ForeignKey(
+        AgentProfile,
+        on_delete=models.PROTECT,
+        related_name="assigned_project_tasks",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Задача"
+        verbose_name_plural = "Задачи"
+
+    def __str__(self) -> str:
+        return self.title
