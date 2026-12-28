@@ -67,7 +67,11 @@ def test_repository_clone_keeps_parent_commit_for_review(tmp_path):
 
 def test_execution_state_is_written_atomically_and_read_back(tmp_path):
     state_file = tmp_path / "execution.json"
-    expected = {"status": "completed", "session_id": "workflow-step-1"}
+    expected = {
+        "status": "completed",
+        "session_id": "workflow-step-1",
+        "final_response": "Отчёт сотрудника сохранён.",
+    }
 
     tasks._write_state(state_file, expected)
 

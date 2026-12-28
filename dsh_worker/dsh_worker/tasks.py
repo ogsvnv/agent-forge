@@ -313,7 +313,11 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 )
                 _write_state(
                     state_file,
-                    {"status": "completed", "session_id": session_id},
+                    {
+                        "status": "completed",
+                        "session_id": session_id,
+                        "final_response": final_response[:20000],
+                    },
                 )
             elif state["status"] == "running":
                 final_response = _run_dsh(
@@ -330,10 +334,16 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 )
                 _write_state(
                     state_file,
-                    {"status": "completed", "session_id": session_id},
+                    {
+                        "status": "completed",
+                        "session_id": session_id,
+                        "final_response": final_response[:20000],
+                    },
                 )
             else:
-                final_response = ""
+                final_response = state.get("final_response", "")
+                if not isinstance(final_response, str):
+                    final_response = ""
 
             commit_sha = _commit_and_push(repository, branch_name, step_uuid)
             _write_state(
@@ -342,6 +352,7 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                     "status": "pushed",
                     "session_id": session_id,
                     "commit_sha": commit_sha,
+                    "final_response": final_response[:20000],
                 },
             )
 
