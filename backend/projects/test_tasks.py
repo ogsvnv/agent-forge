@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from workflows.events import record_workflow_event
-from workflows.models import WorkflowEvent
+from workflows.models import WorkflowEvent, WorkflowStep
 from workflows.orchestration import dispatch_ready_project_steps
 
 from projects.models import Project, ProjectTask
@@ -212,6 +212,68 @@ class ProjectTaskApiTests(TestCase):
         self.assertIn("Передать её в DSH после обновления приложения.", step.prompt)
         enqueue.assert_called_once()
         self.assertEqual(enqueue.call_args.kwargs["step_id"], str(step.pk))
+
+    @override_settings(DSH_SLOT=1)
+    def test_dispatcher_allows_only_one_active_dsh_session_and_reuses_slot(self):
+        first = self._create_task(title="Первая задача")
+        second = self._create_task(
+            title="Вторая задача",
+            position_id=self.other_position.pk,
+            executor_id=self.other_executor.slug,
+        )
+        self.assertEqual(first.status_code, HTTPStatus.CREATED)
+        self.assertEqual(second.status_code, HTTPStatus.CREATED)
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=lambda **kwargs: kwargs["task_id"],
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+            self.assertEqual(
+                WorkflowStep.objects.exclude(celery_task_id="").count(),
+                1,
+            )
+            self.assertEqual(dispatch_ready_project_steps(), 0)
+            self.assertEqual(enqueue.call_count, 1)
+
+            first_step = WorkflowStep.objects.get(task_id=first.json()["task"]["id"])
+            record_workflow_event(
+                step_id=first_step.pk,
+                source=WorkflowEvent.Source.DSH,
+                event_type="dsh.completed",
+                message="Первая задача завершена.",
+                external_id="slot-one-completed",
+            )
+
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+            self.assertEqual(
+                WorkflowStep.objects.exclude(celery_task_id="").count(),
+                2,
+            )
+            self.assertEqual(enqueue.call_count, 2)
+
+    @override_settings(DSH_SLOT=2)
+    def test_dispatcher_uses_two_configured_dsh_slots(self):
+        first = self._create_task(title="Первая задача")
+        second = self._create_task(
+            title="Вторая задача",
+            position_id=self.other_position.pk,
+            executor_id=self.other_executor.slug,
+        )
+        self.assertEqual(first.status_code, HTTPStatus.CREATED)
+        self.assertEqual(second.status_code, HTTPStatus.CREATED)
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=lambda **kwargs: kwargs["task_id"],
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 2)
+
+        self.assertEqual(enqueue.call_count, 2)
+        self.assertEqual(
+            WorkflowStep.objects.exclude(celery_task_id="").count(),
+            2,
+        )
 
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)

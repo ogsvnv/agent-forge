@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -14,6 +16,17 @@ def env_bool(name: str, default: bool = False) -> bool:
 def env_list(name: str, default: str = "") -> list[str]:
     """Read a comma-separated environment variable."""
     return [value.strip() for value in os.getenv(name, default).split(",") if value.strip()]
+
+
+def env_positive_int(name: str, default: int) -> int:
+    """Read a positive integer environment variable."""
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError as error:
+        raise ImproperlyConfigured(f"{name} must be a positive integer.") from error
+    if value < 1:
+        raise ImproperlyConfigured(f"{name} must be a positive integer.")
+    return value
 
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "local-prototype-key-not-for-production")
@@ -86,6 +99,7 @@ DSH_WORKER_API_TOKEN = os.getenv("DSH_WORKER_API_TOKEN", "")
 DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS = int(
     os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
 )
+DSH_SLOT = env_positive_int("DSH_SLOT", 1)
 
 CHANNEL_LAYERS = {
     "default": {

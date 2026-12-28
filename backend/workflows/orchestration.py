@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 from agents.models import AgentPosition, AgentProfile
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -12,7 +13,7 @@ from projects.models import Project, ProjectStage, ProjectTask
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.models import WorkflowDispatchLock, WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE, PROJECT_PIPELINE_BY_KEY
 
 logger = logging.getLogger(__name__)
@@ -490,6 +491,20 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
+
+            WorkflowDispatchLock.objects.select_for_update().get(pk=1)
+            active_sessions = WorkflowStep.objects.filter(
+                status__in=ACTIVE_STEP_STATUSES,
+            ).exclude(celery_task_id="").count()
+            if active_sessions >= settings.DSH_SLOT:
+                logger.info(
+                    "DSH capacity reached (%s/%s); step %s remains queued",
+                    active_sessions,
+                    settings.DSH_SLOT,
+                    step_id,
+                )
+                return False
+
             project = step.run.project
             task = step.task
             if project is None and task is None:

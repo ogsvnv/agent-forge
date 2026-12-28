@@ -40,6 +40,16 @@ class WorkflowRun(models.Model):
         return self.title
 
 
+class WorkflowDispatchLock(models.Model):
+    """Singleton row used to serialize global DSH slot reservations."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+
+    class Meta:
+        verbose_name = "Блокировка диспетчера DSH"
+        verbose_name_plural = "Блокировки диспетчера DSH"
+
+
 class WorkflowStep(models.Model):
     """A role-specific step assigned to one AI employee."""
 
