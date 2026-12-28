@@ -336,13 +336,14 @@ def _remove_workspace_path(path: Path, expected_parent: Path) -> None:
 @app.task(name="dsh_worker.tasks.cleanup_workspaces")
 def cleanup_workspaces() -> int:
     """Remove only workspaces Django confirms are old and terminal."""
-    step_ids = WorkerApiClient().cleanup_candidates()
+    client = WorkerApiClient()
+    step_ids = client.cleanup_candidates()
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
     dsh_home_root = Path(os.getenv("DSH_HOME", "/dsh-home"))
     state_root = workspace_root / ".state"
     workspace_root.mkdir(parents=True, exist_ok=True)
 
-    removed = 0
+    removed_step_ids = []
     for step_id in step_ids:
         try:
             step_uuid = uuid.UUID(step_id)
@@ -366,10 +367,12 @@ def cleanup_workspaces() -> int:
                 _remove_workspace_path(workspace, workspace_root)
                 _remove_workspace_path(dsh_home, dsh_home_root)
                 _remove_workspace_path(state_file, state_root)
-                lock_path.unlink(missing_ok=True)
-                removed += 1
+                removed_step_ids.append(str(step_uuid))
         except OSError:
             logger.exception("Unable to clean DSH workspace %s", step_uuid)
 
-    logger.info("Removed %s expired DSH workspaces", removed)
-    return removed
+    if removed_step_ids:
+        client.acknowledge_workspace_cleanup(removed_step_ids)
+
+    logger.info("Removed %s expired DSH workspaces", len(removed_step_ids))
+    return len(removed_step_ids)

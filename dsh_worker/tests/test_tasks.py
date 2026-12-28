@@ -266,12 +266,19 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
     monkeypatch.setenv("DSH_HOME", str(dsh_home))
 
-    with patch(
-        "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-        return_value=[step_id],
+    with (
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+            return_value=[step_id],
+        ),
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            return_value=1,
+        ) as acknowledge,
     ):
         assert tasks.cleanup_workspaces() == 1
 
+    acknowledge.assert_called_once_with([step_id])
     assert not workspace.exists()
     assert not session_home.exists()
     assert not state_file.exists()
@@ -290,10 +297,16 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
 
     with lock_path.open("a", encoding="utf-8") as active_lock:
         fcntl.flock(active_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with patch(
-            "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-            return_value=[step_id],
+        with (
+            patch(
+                "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+                return_value=[step_id],
+            ),
+            patch(
+                "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            ) as acknowledge,
         ):
             assert tasks.cleanup_workspaces() == 0
 
+    acknowledge.assert_not_called()
     assert workspace.exists()

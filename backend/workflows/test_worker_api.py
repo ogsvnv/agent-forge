@@ -296,3 +296,44 @@ class DshWorkerApiTests(TestCase):
             token="wrong",
         )
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+
+    def test_cleanup_complete_marks_only_terminal_steps(self):
+        old = timezone.now() - timedelta(days=8)
+        succeeded = WorkflowStep.objects.create(
+            run=self.run,
+            agent=self.step.agent,
+            key="cleanup-ack-success",
+            title="Cleanup acknowledgement",
+            status=WorkflowStep.Status.SUCCEEDED,
+            finished_at=old,
+        )
+
+        response = self.post(
+            reverse("dsh-worker-cleanup-complete"),
+            {
+                "schema_version": "1.0",
+                "step_ids": [str(succeeded.pk), str(self.step.pk)],
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["updated"], 1)
+        succeeded.refresh_from_db()
+        self.step.refresh_from_db()
+        self.assertIsNotNone(succeeded.workspace_cleaned_at)
+        self.assertIsNone(self.step.workspace_cleaned_at)
+
+        candidates = self.post(
+            reverse("dsh-worker-cleanup-candidates"),
+            {"schema_version": "1.0"},
+        )
+        self.assertNotIn(str(succeeded.pk), candidates.json()["step_ids"])
+
+    def test_cleanup_complete_requires_worker_authentication(self):
+        response = self.post(
+            reverse("dsh-worker-cleanup-complete"),
+            {"schema_version": "1.0", "step_ids": [str(self.step.pk)]},
+            token="wrong",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)

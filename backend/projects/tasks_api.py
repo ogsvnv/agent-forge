@@ -8,6 +8,7 @@ from uuid import UUID
 from accounts.decorators import api_login_required
 from agents.models import AgentPosition, AgentProfile
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.paginator import EmptyPage, Paginator
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -20,6 +21,8 @@ ACTIVE_WORKFLOW_STEP_STATUSES = {"queued", "running", "review", "waiting"}
 
 MAX_TITLE_LENGTH = 160
 MAX_DESCRIPTION_LENGTH = 5000
+DEFAULT_TASK_PAGE_SIZE = 20
+MAX_TASK_PAGE_SIZE = 100
 EDITABLE_FIELDS = {
     "title",
     "description",
@@ -144,6 +147,79 @@ def _resolve_project(project_value):
     return project, None
 
 
+def _parse_positive_int(value, field_name, *, default, maximum=None):
+    """Parse a positive integer query parameter and return a validation error if needed."""
+    if value is None:
+        return default, None
+    try:
+        parsed_value = int(value)
+    except (TypeError, ValueError):
+        return None, f"Параметр {field_name} должен быть целым числом."
+    if parsed_value < 1:
+        return None, f"Параметр {field_name} должен быть положительным числом."
+    if maximum is not None and parsed_value > maximum:
+        return None, f"Параметр {field_name} не должен превышать {maximum}."
+    return parsed_value, None
+
+
+def _list_tasks(request):
+    """Return company-wide tasks with optional status filtering and pagination."""
+    tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
+    status = request.GET.get("status")
+    if status is not None:
+        if status not in ProjectTask.Status.values:
+            return JsonResponse(
+                {"detail": "Неизвестный статус задачи."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        tasks = tasks.filter(status=status)
+
+    if "page" not in request.GET and "page_size" not in request.GET:
+        return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
+
+    page_number, error = _parse_positive_int(
+        request.GET.get("page"),
+        "page",
+        default=1,
+    )
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+
+    page_size, error = _parse_positive_int(
+        request.GET.get("page_size"),
+        "page_size",
+        default=DEFAULT_TASK_PAGE_SIZE,
+        maximum=MAX_TASK_PAGE_SIZE,
+    )
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+
+    paginator = Paginator(tasks, page_size)
+    try:
+        page = paginator.page(page_number)
+    except EmptyPage:
+        return JsonResponse(
+            {"detail": "Страница задач не найдена."},
+            status=HTTPStatus.NOT_FOUND,
+        )
+
+    return JsonResponse(
+        {
+            "tasks": [_serialize_task(task) for task in page.object_list],
+            "pagination": {
+                "page": page.number,
+                "page_size": page_size,
+                "total": paginator.count,
+                "pages": paginator.num_pages,
+                "has_next": page.has_next(),
+                "has_previous": page.has_previous(),
+            },
+        }
+    )
+
+
+
+
 @api_login_required
 @require_GET
 def task_options(request):
@@ -192,10 +268,7 @@ def task_options(request):
 def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""
     if request.method == "GET":
-        tasks = ProjectTask.objects.select_related(
-            "project", "position", "executor", "workflow_step"
-        ).all()
-        return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
+        return _list_tasks(request)
 
     payload = _parse_payload(request)
     if payload is None:
@@ -267,7 +340,7 @@ def task_list(request):  # noqa: PLR0911
 
 @api_login_required
 @transaction.atomic
-@require_http_methods(["PATCH", "DELETE"])
+@require_http_methods(["GET", "PATCH", "DELETE"])
 def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     """Update or delete a company-wide project task."""
     task = get_object_or_404(
@@ -275,6 +348,9 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         pk=task_id,
     )
     workflow_step = _get_workflow_step(task)
+    if request.method == "GET":
+        return JsonResponse({"task": _serialize_task(task)})
+
     if request.method == "DELETE":
         if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:
             return JsonResponse(
@@ -384,5 +460,7 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
             setattr(task, field, value)
         task.save(update_fields=(*updates.keys(), "updated_at"))
 
-    task = ProjectTask.objects.select_related("project", "position", "executor").get(pk=task.pk)
+    task = ProjectTask.objects.select_related(
+        "project", "position", "executor", "workflow_step"
+    ).get(pk=task.pk)
     return JsonResponse({"task": _serialize_task(task)})

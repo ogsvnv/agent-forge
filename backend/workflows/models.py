@@ -3,6 +3,7 @@
 import uuid
 
 from agents.models import AgentProfile
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -86,6 +87,7 @@ class WorkflowStep(models.Model):
     dsh_session_id = models.CharField(max_length=255, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    workspace_cleaned_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -137,3 +139,27 @@ class WorkflowEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.source}: {self.event_type}"
+
+
+class ChatMessage(models.Model):
+    """A user-authored message in the office chat (separate from workflow events)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="chat_messages",
+        verbose_name="Автор",
+    )
+    text = models.TextField(verbose_name="Текст")
+    is_edited = models.BooleanField(default=False, verbose_name="Редактировалось")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="Дата изменения")
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Сообщение чата"
+        verbose_name_plural = "Сообщения чата"
+
+    def __str__(self) -> str:
+        return f"{self.author}: {self.text[:40]}"
