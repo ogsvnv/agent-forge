@@ -25,28 +25,6 @@ STEP_TO_TASK_STATUS = {
 }
 
 
-def _claim_director_cycle() -> tuple[bool, str | None]:
-    """Atomically claim a due director cycle and persist its start time."""
-    with transaction.atomic():
-        director = AgentProfile.objects.select_for_update().filter(slug=DIRECTOR_SLUG).first()
-        if director is None or not director.is_active:
-            return False, "director_unavailable"
-        if not director.director_enabled:
-            return False, "disabled"
-
-        now = timezone.now()
-        if director.director_last_run_at:
-            due_at = director.director_last_run_at + timedelta(
-                minutes=director.director_interval_minutes
-            )
-            if now < due_at:
-                return False, "not_due"
-
-        director.director_last_run_at = now
-        director.save(update_fields=("director_last_run_at", "updated_at"))
-        return True, None
-
-
 def _dispatch_intake_step(step_id: str) -> None:
     """Send a newly assigned intake step through the existing DSH dispatcher."""
     from workflows.orchestration import _dispatch_step  # noqa: PLC0415
@@ -116,38 +94,53 @@ def _create_initial_project_task(project_id) -> bool:
 @shared_task(name="agents.tasks.run_director_cycle")
 def run_director_cycle() -> dict:
     """Create initial Project Manager tasks for projects that have no tasks yet."""
-    claimed, reason = _claim_director_cycle()
-    if not claimed:
-        return {"skipped": True, "reason": reason}
-
     from projects.models import Project, ProjectTask  # noqa: PLC0415
 
-    projects_without_tasks = (
-        Project.objects.filter(status__in=ELIGIBLE_PROJECT_STATUSES)
-        .annotate(
-            has_tasks=Exists(ProjectTask.objects.filter(project_id=OuterRef("pk"))),
+    with transaction.atomic():
+        director = AgentProfile.objects.select_for_update().filter(slug=DIRECTOR_SLUG).first()
+        if director is None or not director.is_active:
+            return {"skipped": True, "reason": "director_unavailable"}
+        if not director.director_enabled:
+            return {"skipped": True, "reason": "disabled"}
+
+        now = timezone.now()
+        if director.director_last_run_at:
+            due_at = director.director_last_run_at + timedelta(
+                minutes=director.director_interval_minutes
+            )
+            if now < due_at:
+                return {"skipped": True, "reason": "not_due"}
+
+        director.director_last_run_at = now
+        director.save(update_fields=("director_last_run_at", "updated_at"))
+
+        projects_without_tasks = (
+            Project.objects.filter(status__in=ELIGIBLE_PROJECT_STATUSES)
+            .annotate(
+                has_tasks=Exists(ProjectTask.objects.filter(project_id=OuterRef("pk"))),
+            )
+            .filter(has_tasks=False)
+            .order_by("created_at")
+            .values_list("pk", flat=True)
         )
-        .filter(has_tasks=False)
-        .order_by("created_at")
-        .values_list("pk", flat=True)
-    )
 
-    created = 0
-    skipped = 0
-    errors = 0
-    for project_id in projects_without_tasks.iterator():
-        try:
-            if _create_initial_project_task(project_id):
-                created += 1
-            else:
-                skipped += 1
-        except Exception:
-            errors += 1
-            logger.exception("Director could not process project %s", project_id)
+        created = 0
+        skipped = 0
+        errors = 0
+        for project_id in projects_without_tasks.iterator():
+            try:
+                with transaction.atomic():
+                    if _create_initial_project_task(project_id):
+                        created += 1
+                    else:
+                        skipped += 1
+            except Exception:
+                errors += 1
+                logger.exception("Director could not process project %s", project_id)
 
-    return {
-        "skipped": False,
-        "created": created,
-        "projects_skipped": skipped,
-        "errors": errors,
-    }
+        return {
+            "skipped": False,
+            "created": created,
+            "projects_skipped": skipped,
+            "errors": errors,
+        }
