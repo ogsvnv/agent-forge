@@ -178,9 +178,7 @@ class ProjectTaskApiTests(TestCase):
             description="Подробности задачи.",
         )
 
-        response = self.client.get(
-            reverse("project-task-detail", kwargs={"task_id": task.pk})
-        )
+        response = self.client.get(reverse("project-task-detail", kwargs={"task_id": task.pk}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["task"]
@@ -193,9 +191,7 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(payload["status"], task.status)
 
     def test_task_detail_returns_404_for_unknown_id(self):
-        response = self.client.get(
-            reverse("project-task-detail", kwargs={"task_id": 999999})
-        )
+        response = self.client.get(reverse("project-task-detail", kwargs={"task_id": 999999}))
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
 
@@ -267,7 +263,5 @@ class ProjectTaskApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
 
-        detail_response = self.client.get(
-            reverse("project-task-detail", kwargs={"task_id": 1})
-        )
+        detail_response = self.client.get(reverse("project-task-detail", kwargs={"task_id": 1}))
         self.assertEqual(detail_response.status_code, HTTPStatus.UNAUTHORIZED)
