@@ -109,6 +109,8 @@ class ProjectTaskApiTests(TestCase):
         self.assertIn("Собрать результаты работы.", step.prompt)
         self.assertIn("git@github.com:ogsvnv/agent-forge.git", step.prompt)
         self.assertIn("Ветка-основа: develop", step.prompt)
+        self.assertIn("AGENT_FORGE_RESULT", step.prompt)
+        self.assertIn('"default_branch": null', step.prompt)
         self.assertEqual(response.json()["task"]["workflow_step"]["id"], str(step.pk))
 
         with patch(
