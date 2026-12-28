@@ -1,5 +1,7 @@
 """Add reusable positions and map system workflow profiles to them."""
 
+# ruff: noqa: I001
+
 import django.db.models.deletion
 import django.db.models.functions
 from django.db import migrations, models  # noqa: I001

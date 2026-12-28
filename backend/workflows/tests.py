@@ -118,7 +118,7 @@ class OfficeApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         message = response.json()["events"][0]
         self.assertEqual(message["id"], str(event.pk))
-        self.assertEqual(message["agent"], "Architect")
+        self.assertEqual(message["agent"], agent.name)
         self.assertEqual(message["role"], agent.role)
         self.assertEqual(
             message["message"],
