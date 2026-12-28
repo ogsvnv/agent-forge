@@ -96,7 +96,9 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
         for previous in previous_steps:
-            result = previous.result.strip() or previous.last_message or "Текстовый отчёт не получен."
+            result = previous.result.strip() or previous.last_message
+            if not result:
+                result = "Текстовый отчёт не получен."
             lines.extend(
                 [
                     f"\n### {previous.agent.name}: {previous.title}",

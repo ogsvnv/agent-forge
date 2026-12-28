@@ -178,7 +178,8 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = payload or {}
     with transaction.atomic():
-        step = WorkflowStep.objects.select_for_update().select_related("agent", "run").get(pk=step_id)
+        step_query = WorkflowStep.objects.select_for_update().select_related("agent", "run")
+        step = step_query.get(pk=step_id)
 
         if external_id:
             existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
