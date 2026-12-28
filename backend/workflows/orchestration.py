@@ -4,10 +4,9 @@ import logging
 import re
 from urllib.parse import urlsplit
 
+from agents.models import AgentProfile
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-
-from agents.models import AgentProfile
 from projects.models import Project, ProjectStage
 from workflows.client import enqueue_dsh_execution
 from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
@@ -82,7 +81,11 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
         for previous in previous_steps:
-            result = previous.result.strip() or previous.last_message or "Текстовый отчёт не получен."
+            result = (
+                previous.result.strip()
+                or previous.last_message
+                or "Текстовый отчёт не получен."
+            )
             lines.extend([
                 f"\n### {previous.agent.name}: {previous.title}",
                 f"Ветка: {_latest_branch(previous, project.default_branch)}",
@@ -117,13 +120,19 @@ def _mark_stages_started(project: Project, stage_numbers: tuple[int, ...], messa
         stage.save(update_fields=("status", "last_message", "started_at", "updated_at"))
 
 
-def _prepare_next_step(run_id: str) -> str | None:
+def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
     """Create the next employee step if its employee is currently available."""
     try:
         with transaction.atomic():
-            run = WorkflowRun.objects.select_for_update().select_related("project").get(pk=run_id)
+            run = (
+                WorkflowRun.objects.select_for_update()
+                .select_related("project")
+                .get(pk=run_id)
+            )
             if run.status in (
-                WorkflowRun.Status.SUCCEEDED, WorkflowRun.Status.FAILED, WorkflowRun.Status.CANCELLED
+                WorkflowRun.Status.SUCCEEDED,
+                WorkflowRun.Status.FAILED,
+                WorkflowRun.Status.CANCELLED,
             ):
                 return None
             project = run.project
@@ -289,8 +298,14 @@ def dispatch_ready_project_steps(limit: int = 100) -> int:
     run_ids = list(
         WorkflowRun.objects.filter(
             project__isnull=False,
-            status__in=(WorkflowRun.Status.QUEUED, WorkflowRun.Status.RUNNING, WorkflowRun.Status.WAITING),
-        ).order_by("created_at").values_list("pk", flat=True)[:limit]
+            status__in=(
+                WorkflowRun.Status.QUEUED,
+                WorkflowRun.Status.RUNNING,
+                WorkflowRun.Status.WAITING,
+            ),
+        )
+        .order_by("created_at")
+        .values_list("pk", flat=True)[:limit]
     )
     for run_id in run_ids:
         step_id = _prepare_next_step(str(run_id))

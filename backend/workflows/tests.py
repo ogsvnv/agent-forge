@@ -8,7 +8,6 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
-
 from projects.models import Project, ProjectStage
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
