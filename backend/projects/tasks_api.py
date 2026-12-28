@@ -47,6 +47,15 @@ def _serialize_task(task: ProjectTask) -> dict:
             "name": task.executor.name,
             "role": task.executor.role,
         },
+        "workflow_step": (
+            {
+                "id": str(task.workflow_step_id),
+                "key": task.workflow_step.key,
+                "status": task.workflow_step.status,
+            }
+            if task.workflow_step_id
+            else None
+        ),
         "status": task.status,
         "status_label": task.get_status_display(),
         "created_at": task.created_at.isoformat(),
@@ -152,7 +161,9 @@ def task_options(request):
 def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""
     if request.method == "GET":
-        tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
+        tasks = ProjectTask.objects.select_related(
+            "project", "position", "executor", "workflow_step"
+        ).all()
         return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
 
     payload = _parse_payload(request)
@@ -196,6 +207,8 @@ def task_list(request):  # noqa: PLR0911
         project, error = _resolve_project(payload.get("project_id"))
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        if project is not None:
+            Project.objects.select_for_update().get(pk=project.pk)
 
         task = ProjectTask.objects.create(
             title=title,
@@ -205,7 +218,9 @@ def task_list(request):  # noqa: PLR0911
             executor=executor,
         )
 
-    task = ProjectTask.objects.select_related("project", "position", "executor").get(pk=task.pk)
+    task = ProjectTask.objects.select_related(
+        "project", "position", "executor", "workflow_step"
+    ).get(pk=task.pk)
     return JsonResponse({"task": _serialize_task(task)}, status=HTTPStatus.CREATED)
 
 
@@ -238,6 +253,17 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         return JsonResponse(
             {"detail": "Переданы неизвестные поля задачи."},
             status=HTTPStatus.BAD_REQUEST,
+        )
+    workflow_managed_fields = {"status", "project_id", "position_id", "executor_id"}
+    if task.workflow_step_id and workflow_managed_fields.intersection(payload):
+        return JsonResponse(
+            {
+                "detail": (
+                    "Статус, проект и исполнитель задачи управляются связанным workflow. "
+                    "Измените этап workflow, а не задачу вручную."
+                )
+            },
+            status=HTTPStatus.CONFLICT,
         )
 
     updates = {}
@@ -324,5 +350,7 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
             setattr(task, field, value)
         task.save(update_fields=(*updates.keys(), "updated_at"))
 
-    task = ProjectTask.objects.select_related("project", "position", "executor").get(pk=task.pk)
+    task = ProjectTask.objects.select_related(
+        "project", "position", "executor", "workflow_step"
+    ).get(pk=task.pk)
     return JsonResponse({"task": _serialize_task(task)})

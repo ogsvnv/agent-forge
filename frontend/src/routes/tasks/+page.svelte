@@ -350,7 +350,7 @@
                 <td class="date-cell">{formatDate(task.created_at)}</td>
                 <td>
                   <div class="row-actions">
-                    <button type="button" aria-label={"Изменить задачу " + task.title} onclick={() => openEditDialog(task)}>Изменить</button>
+                    <button type="button" aria-label={"Изменить задачу " + task.title} title={task.workflow_step ? "Задача управляется workflow и отдельно не редактируется." : undefined} disabled={task.workflow_step !== null} onclick={() => openEditDialog(task)}>Изменить</button>
                     <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} title={task.workflow_step ? "Задача управляется workflow и не удаляется отдельно." : undefined} disabled={actionTaskId === task.id || task.workflow_step !== null} onclick={() => void deleteTask(task)}>×</button>
                   </div>
                 </td>
