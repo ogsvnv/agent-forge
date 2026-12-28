@@ -14,6 +14,14 @@
     executor: EmployeeOption;
     status: TaskStatus;
     status_label: string;
+    workflow_step: {
+      id: string;
+      status: string;
+      last_message: string;
+      result: string;
+      started_at: string | null;
+      finished_at: string | null;
+    } | null;
     created_at: string;
     updated_at: string;
   };
@@ -44,6 +52,12 @@
   const availableEmployees = $derived(
     positions.find((position) => String(position.id) === positionId)?.employees ?? []
   );
+
+  function workflowIsActive(task: ProjectTask): boolean {
+    return ["queued", "running", "review", "waiting"].includes(
+      task.workflow_step?.status ?? ""
+    );
+  }
 
   function csrfToken(): string {
     const value = document.cookie
@@ -177,7 +191,7 @@
   }
 
   async function updateStatus(task: ProjectTask, status: TaskStatus): Promise<void> {
-    if (task.status === status || actionTaskId !== null) return;
+    if (task.workflow_step || task.status === status || actionTaskId !== null) return;
     actionTaskId = task.id;
     loadError = "";
     notice = "";
@@ -232,6 +246,8 @@
 
   onMount(() => {
     void loadData();
+    const refreshTimer = window.setInterval(() => void loadData(), 15000);
+    return () => window.clearInterval(refreshTimer);
   });
 </script>
 
@@ -327,6 +343,9 @@
                 <td class="task-title-cell">
                   <strong>{task.title}</strong>
                   {#if task.description}<small>{task.description}</small>{/if}
+                  {#if task.workflow_step?.last_message}
+                    <small class="workflow-message">{task.workflow_step.last_message}</small>
+                  {/if}
                 </td>
                 <td>{task.project?.name ?? "Без проекта"}</td>
                 <td>{task.position.name}</td>
@@ -336,7 +355,8 @@
                     class={"status-select " + task.status}
                     aria-label={"Статус задачи: " + task.title}
                     value={task.status}
-                    disabled={actionTaskId === task.id}
+                    disabled={task.workflow_step !== null || actionTaskId === task.id}
+                    title={task.workflow_step ? "Статус обновляется по событиям DSH" : ""}
                     onchange={(event) => void updateStatus(task, (event.currentTarget as HTMLSelectElement).value as TaskStatus)}
                   >
                     <option value="pending">В плане</option>
@@ -348,8 +368,8 @@
                 <td class="date-cell">{formatDate(task.created_at)}</td>
                 <td>
                   <div class="row-actions">
-                    <button type="button" aria-label={"Изменить задачу " + task.title} onclick={() => openEditDialog(task)}>Изменить</button>
-                    <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} disabled={actionTaskId === task.id} onclick={() => void deleteTask(task)}>×</button>
+                    <button type="button" aria-label={"Изменить задачу " + task.title} title={task.workflow_step ? "Задача передана DSH и не редактируется" : ""} disabled={task.workflow_step !== null} onclick={() => openEditDialog(task)}>Изменить</button>
+                    <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} disabled={workflowIsActive(task) || actionTaskId === task.id} onclick={() => void deleteTask(task)}>×</button>
                   </div>
                 </td>
               </tr>
@@ -450,6 +470,7 @@
   .tasks-table .task-title-cell { min-width: 190px; max-width: 280px; }
   .task-title-cell strong { display: block; color: #3f5747; font-size: 11px; font-weight: 650; }
   .task-title-cell small { display: -webkit-box; overflow: hidden; margin-top: 5px; color: #97a39a; font-size: 9px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .task-title-cell .workflow-message { color: #63846b; }
   .executor-cell { color: #3e6048 !important; font-weight: 650; white-space: nowrap; }
   .date-cell { white-space: nowrap; }
   .status-select { min-height: 29px; padding: 0 22px 0 8px; border: 1px solid #e6ece5; border-radius: 7px; color: #77877b; background: #f7f9f6; font: inherit; font-size: 9px; }

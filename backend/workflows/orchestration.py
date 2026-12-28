@@ -5,13 +5,15 @@ import re
 from urllib.parse import urlsplit
 
 from agents.models import AgentPosition, AgentProfile
+from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
-from projects.models import Project, ProjectStage
+from projects.models import Project, ProjectStage, ProjectTask
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.models import WorkflowDispatchLock, WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE, PROJECT_PIPELINE_BY_KEY
 
 logger = logging.getLogger(__name__)
@@ -187,6 +189,120 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
         ]
     )
     return "\n".join(lines)
+
+
+def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str:
+    """Combine the employee profile with the exact task assigned in Agent Forge."""
+    agent = task.executor
+    project = task.project
+    lines = [
+        "Тебе назначено задание в Agent Forge.",
+        f"ID задания Agent Forge: {step_id}",
+        f"Сотрудник: {agent.name}",
+        f"Твоя роль: {agent.role}.",
+        f"Должность: {task.position.name}.",
+    ]
+    if project is not None:
+        lines.extend(
+            [
+                "",
+                f"Проект: {project.name}",
+                f"Описание проекта: {project.description or 'Не указано.'}",
+            ]
+        )
+        if project.repository_url:
+            repository_url = normalize_github_repository_url(project.repository_url)
+            lines.extend(
+                [
+                    f"GitHub repository: {repository_url}",
+                    f"Ветка-основа: {base_branch}",
+                ]
+            )
+        else:
+            lines.append("GitHub repository: не указан.")
+    else:
+        lines.extend(["", "Проект: не привязан."])
+
+    if agent.duties.strip():
+        lines.extend(["", "ДОЛЖНОСТНЫЕ ОБЯЗАННОСТИ СОТРУДНИКА:", agent.duties.strip()])
+    if agent.instructions.strip():
+        lines.extend(
+            [
+                "",
+                f"ПЕРСОНАЛЬНЫЕ ИНСТРУКЦИИ СОТРУДНИКА — {agent.name}:",
+                agent.instructions.strip(),
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "ЗАДАНИЕ:",
+            task.title,
+            "",
+            "ОПИСАНИЕ И ТРЕБОВАНИЯ:",
+            task.description.strip() or "Дополнительное описание не указано.",
+            "",
+            "ПРАВИЛА ВЫПОЛНЕНИЯ:",
+            "1. Выполни именно задание Agent Forge с учётом своей роли и инструкций.",
+            "2. Если инструкция сотрудника противоречит конкретному заданию, приоритет у задания.",
+            "3. Не раскрывай секреты, токены, приватные ключи и содержимое .env.",
+            "4. Не утверждай, что действие выполнено, если фактически его не выполнял.",
+            "5. В конце дай краткий отчёт на русском языке: результат, проверки и блокеры.",
+        ]
+    )
+    if project is not None and project.repository_url:
+        lines.extend(
+            [
+                "",
+                "РАБОТА С РЕПОЗИТОРИЕМ:",
+                "Если задание требует работы с кодом или файлами проекта, клонируй указанный "
+                "репозиторий в текущую рабочую директорию из ветки-основы.",
+                f"Если вносишь изменения, создай ветку agent-forge/task-{step_id}; не изменяй "
+                "ветку-основу.",
+                "Архитектурные, аналитические, проверочные и ревью-задания выполняй только "
+                "на чтение, без создания ветки и commits, если реализация прямо не требуется.",
+                "При реализации выполни релевантные проверки, создай commit и отправь рабочую "
+                "ветку в GitHub. Не создавай искусственные изменения.",
+                "В отчёте укажи фактическую рабочую ветку и commit SHA; для read-only задачи — "
+                "ветку-основу и текущий commit SHA, если они проверены.",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "ФОРМАТ МАШИННОГО РЕЗУЛЬТАТА:",
+            "В конце ответа добавь одну строку с JSON-комментарием:",
+            '<!-- AGENT_FORGE_RESULT: {"repository_url": null, "default_branch": null, '
+            '"branch": null, "commit_sha": null} -->',
+            "Укажи фактические значения repository_url, default_branch, branch и commit_sha. "
+            "Если значение неизвестно, используй null. Не включай секреты.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def create_task_workflow(task: ProjectTask) -> WorkflowStep:
+    """Create the DSH workflow step that owns and executes a company-wide task."""
+    project = task.project
+    base_branch = validate_base_branch(project.default_branch if project else "main")
+    if project is not None and project.repository_url:
+        normalize_github_repository_url(project.repository_url)
+
+    run = WorkflowRun.objects.create(title=f"Задача: {task.title}"[:200])
+    step = WorkflowStep(
+        run=run,
+        task=task,
+        agent=task.executor,
+        key="task",
+        title=task.title,
+        sequence=1,
+        base_branch=base_branch,
+    )
+    step.prompt = _build_task_prompt(task, str(step.pk), base_branch)
+    step.save()
+    return step
 
 
 def _available_agent_for_position(spec):
@@ -365,20 +481,57 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
-def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
+def _has_dsh_capacity(step_id: str) -> bool:
+    """Serialize and check DSH slot capacity inside the caller's transaction."""
+    WorkflowDispatchLock.objects.select_for_update().get(pk=1)
+    active_sessions = (
+        WorkflowStep.objects.filter(
+            status__in=ACTIVE_STEP_STATUSES,
+        )
+        .exclude(celery_task_id="")
+        .count()
+    )
+    if active_sessions >= settings.DSH_SLOT:
+        logger.info(
+            "DSH capacity reached (%s/%s); step %s remains queued",
+            active_sessions,
+            settings.DSH_SLOT,
+            step_id,
+        )
+        return False
+    return True
+
+
+def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():
             step = (
                 WorkflowStep.objects.select_for_update()
-                .select_related("agent", "run__project")
+                .select_related("agent", "run__project", "task__project")
                 .get(pk=step_id)
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
+            if not _has_dsh_capacity(step_id):
+                return False
+
             project = step.run.project
-            if project is None:
+            task = step.task
+            if project is None and task is None:
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
+            if task is not None and (not agent.is_hired or not agent.is_active):
+                record_workflow_event(
+                    step_id=step.pk,
+                    source=WorkflowEvent.Source.SYSTEM,
+                    event_type="step.failed",
+                    message=(
+                        f"{agent.name} больше не может выполнять задачи: "
+                        "сотрудник не нанят или отключён."
+                    ),
+                    external_id=f"task-executor-unavailable:{step.pk}",
+                )
+                return False
             if not agent.is_hired or not agent.is_active:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
                 if spec is None:
@@ -411,7 +564,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
                 agent = replacement
             if agent.is_on_vacation:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
-                if spec:
+                if spec and project is not None:
                     ProjectStage.objects.filter(
                         project=project,
                         number__in=spec.stage_numbers,
@@ -421,19 +574,29 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
                             f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
                         ),
                     )
+                if task is not None:
+                    ProjectTask.objects.filter(pk=task.pk).update(
+                        status=ProjectTask.Status.BLOCKED,
+                        updated_at=timezone.now(),
+                    )
                 WorkflowRun.objects.filter(pk=step.run_id).update(
                     status=WorkflowRun.Status.WAITING,
                     updated_at=timezone.now(),
                 )
                 return False
 
+            assignment_message = (
+                f"{agent.name} получил задачу «{step.title}»."
+                if task is not None
+                else f"{agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
+            )
+            if task is not None and task.project_id:
+                assignment_message = f"{assignment_message} Проект: «{task.project.name}»."
             record_workflow_event(
                 step_id=step.pk,
                 source=WorkflowEvent.Source.SYSTEM,
                 event_type="step.assigned",
-                message=(
-                    f"{agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
-                ),
+                message=assignment_message,
                 external_id=f"step-assigned:{step.pk}",
             )
             task_id = enqueue_dsh_execution(
@@ -445,6 +608,11 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
                 celery_task_id=task_id,
                 updated_at=timezone.now(),
             )
+            if task is not None:
+                ProjectTask.objects.filter(pk=task.pk).update(
+                    status=ProjectTask.Status.IN_PROGRESS,
+                    updated_at=timezone.now(),
+                )
             spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
             if spec:
                 _mark_stages_started(
@@ -453,9 +621,10 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
                     f"{agent.name} получил задачу: {step.title}.",
                     agent,
                 )
-            Project.objects.filter(pk=project.pk).update(
-                status=Project.Status.ACTIVE, updated_at=timezone.now()
-            )
+            if project is not None:
+                Project.objects.filter(pk=project.pk).update(
+                    status=Project.Status.ACTIVE, updated_at=timezone.now()
+                )
             WorkflowRun.objects.filter(pk=step.run_id).update(
                 status=WorkflowRun.Status.RUNNING,
                 updated_at=timezone.now(),
@@ -478,12 +647,65 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
         return False
 
 
+def _prepare_pending_task_steps(limit: int) -> None:
+    """Create workflow steps for legacy pending tasks not yet linked to DSH."""
+    busy_agent_ids = set(
+        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES).values_list(
+            "agent_id", flat=True
+        )
+    )
+    pending_tasks = (
+        ProjectTask.objects.filter(
+            status=ProjectTask.Status.PENDING,
+            workflow_step__isnull=True,
+        )
+        .order_by("created_at")
+        .values_list("pk", "executor_id")[:limit]
+    )
+
+    for task_id, agent_id in pending_tasks:
+        if agent_id in busy_agent_ids:
+            continue
+        try:
+            with transaction.atomic():
+                task = (
+                    ProjectTask.objects.select_for_update()
+                    .select_related("project", "position", "executor")
+                    .get(pk=task_id)
+                )
+                if task.status != ProjectTask.Status.PENDING:
+                    continue
+                if WorkflowStep.objects.filter(task_id=task.pk).exists():
+                    continue
+
+                agent = AgentProfile.objects.select_for_update().get(pk=task.executor_id)
+                if WorkflowStep.objects.filter(
+                    agent=agent,
+                    status__in=ACTIVE_STEP_STATUSES,
+                ).exists():
+                    busy_agent_ids.add(agent.pk)
+                    continue
+
+                create_task_workflow(task)
+        except IntegrityError:
+            busy_agent_ids.add(agent_id)
+        except ValueError:
+            logger.exception("Unable to prepare legacy project task %s for DSH", task_id)
+            ProjectTask.objects.filter(
+                pk=task_id,
+                status=ProjectTask.Status.PENDING,
+            ).update(status=ProjectTask.Status.BLOCKED)
+        else:
+            busy_agent_ids.add(agent_id)
+
+
 def dispatch_ready_project_steps(limit: int = 100) -> int:
-    """Dispatch queued steps and create the next step for projects ready to advance."""
+    """Dispatch queued task and project steps, then advance ready project workflows."""
+    _prepare_pending_task_steps(limit)
     dispatched = 0
     pending_step_ids = list(
         WorkflowStep.objects.filter(
-            run__project__isnull=False,
+            Q(run__project__isnull=False) | Q(task__isnull=False),
             status=WorkflowStep.Status.QUEUED,
             celery_task_id="",
         )

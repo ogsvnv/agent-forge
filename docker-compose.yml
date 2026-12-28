@@ -100,12 +100,22 @@ services:
       DSH_MODEL: ${DSH_MODEL:-deepseek-v4-flash}
       DSH_PROFILE: ${DSH_PROFILE:-sdk}
       DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-danger-full-access}
+      DSH_SLOT: ${DSH_SLOT:-1}
       DSH_TASK_SOFT_TIME_LIMIT_SECONDS: ${DSH_TASK_SOFT_TIME_LIMIT_SECONDS:-3600}
       GITHUB_SSH_PRIVATE_KEY: ${GITHUB_SSH_PRIVATE_KEY:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       DSH_WORKSPACES_DIR: /workspaces
       DSH_HOME: /dsh-home
       HOME: /dsh-home
+    command:
+      - celery
+      - -A
+      - dsh_worker.celery
+      - worker
+      - --loglevel=INFO
+      - --queues=dsh
+      - --prefetch-multiplier=1
+      - --concurrency=${DSH_SLOT:-1}
     volumes:
       - dsh_workspaces:/workspaces
       - dsh_home:/dsh-home

@@ -10,7 +10,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
-from projects.models import Project, ProjectStage
+from projects.models import Project, ProjectStage, ProjectTask
 
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
@@ -168,6 +168,27 @@ def _sync_project_stages(step: WorkflowStep, target_status: str, message: str) -
         )
 
 
+def _sync_project_task_status(step: WorkflowStep) -> None:
+    """Project the workflow state onto its linked company-wide task."""
+    if step.task_id is None:
+        return
+
+    status_map = {
+        WorkflowStep.Status.RUNNING: ProjectTask.Status.IN_PROGRESS,
+        WorkflowStep.Status.REVIEW: ProjectTask.Status.IN_PROGRESS,
+        WorkflowStep.Status.WAITING: ProjectTask.Status.BLOCKED,
+        WorkflowStep.Status.SUCCEEDED: ProjectTask.Status.COMPLETED,
+        WorkflowStep.Status.FAILED: ProjectTask.Status.BLOCKED,
+        WorkflowStep.Status.CANCELLED: ProjectTask.Status.BLOCKED,
+    }
+    task_status = status_map.get(step.status)
+    if task_status:
+        ProjectTask.objects.filter(pk=step.task_id).exclude(status=task_status).update(
+            status=task_status,
+            updated_at=timezone.now(),
+        )
+
+
 def _extract_agent_result(result: str) -> dict[str, Any]:
     """Extract optional machine-readable metadata returned by a DSH employee."""
     match = re.search(
@@ -302,6 +323,7 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
 
         run = WorkflowRun.objects.select_for_update().get(pk=step.run_id)
         _update_run_status(run)
+        _sync_project_task_status(step)
         if run.project_id:
             _sync_project_stages(step, step.status, text)
             if step.status == WorkflowStep.Status.FAILED:
