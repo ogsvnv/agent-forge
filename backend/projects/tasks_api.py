@@ -460,5 +460,7 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
             setattr(task, field, value)
         task.save(update_fields=(*updates.keys(), "updated_at"))
 
-    task = ProjectTask.objects.select_related("project", "position", "executor", "workflow_step").get(pk=task.pk)
+    task = ProjectTask.objects.select_related(
+        "project", "position", "executor", "workflow_step"
+    ).get(pk=task.pk)
     return JsonResponse({"task": _serialize_task(task)})
