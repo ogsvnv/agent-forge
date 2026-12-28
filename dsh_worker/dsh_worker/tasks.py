@@ -2,8 +2,11 @@
 
 import fcntl
 import json
+import logging
 import os
+import socket
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -12,7 +15,24 @@ from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
 
 from dsh_worker.celery import app
-from dsh_worker.events import report_event
+from dsh_worker.events import report_event, report_heartbeat
+
+logger = logging.getLogger(__name__)
+HEARTBEAT_INTERVAL_SECONDS = int(
+    os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
+)
+if HEARTBEAT_INTERVAL_SECONDS <= 0:
+    raise RuntimeError("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
+
+
+def _heartbeat_loop(stop_event: threading.Event, step_id: str, worker_id: str) -> None:
+    """Refresh the Django lease while the DSH SDK is executing."""
+    while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
+        try:
+            report_heartbeat(step_id=step_id, worker_id=worker_id)
+        except Exception:
+            logger.exception("Unable to send DSH heartbeat for step %s", step_id)
+
 
 SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "3600"))
 if SOFT_TIME_LIMIT_SECONDS <= 0:
@@ -143,6 +163,9 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     """Run DSH in its workspace and relay its response without doing project work."""
     step_uuid = uuid.UUID(step_id)
     task_id = str(self.request.id or uuid.uuid4())
+    worker_id = f"{socket.gethostname()}:{os.getpid()}:{task_id}"[:120]
+    heartbeat_stop = threading.Event()
+    heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
     workspace = workspace_root / str(step_uuid)
     state_file = workspace_root / ".state" / f"{step_uuid}.json"
@@ -167,8 +190,16 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                 step_id=str(step_uuid),
                 event_type="dsh.started",
                 message="DSH начал выполнение задачи.",
-                event_id=f"{task_id}:started",
+                event_id=f"{task_id}:{worker_id}:started",
+                worker_id=worker_id,
+                payload={"session_id": session_id},
             )
+            heartbeat_thread = threading.Thread(
+                target=_heartbeat_loop,
+                args=(heartbeat_stop, str(step_uuid), worker_id),
+                daemon=True,
+            )
+            heartbeat_thread.start()
             state = _read_state(state_file)
             if state.get("session_id") not in (None, session_id):
                 raise RuntimeError("Recovery state references a different DSH session")
@@ -215,7 +246,8 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.completed",
             message=final_response[:500] or "DSH завершил задачу.",
-            event_id=f"{task_id}:completed",
+            event_id=f"{task_id}:{worker_id}:completed",
+            worker_id=worker_id,
             payload=payload,
         )
         return payload
@@ -226,7 +258,8 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             message=(
                 "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления."
             ),
-            event_id=f"{task_id}:failed",
+            event_id=f"{task_id}:{worker_id}:failed",
+            worker_id=worker_id,
         )
         raise
     except Exception as exc:
@@ -234,6 +267,11 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.failed",
             message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            event_id=f"{task_id}:failed",
+            event_id=f"{task_id}:{worker_id}:failed",
+            worker_id=worker_id,
         )
         raise
+    finally:
+        heartbeat_stop.set()
+        if heartbeat_thread is not None:
+            heartbeat_thread.join(timeout=1)
