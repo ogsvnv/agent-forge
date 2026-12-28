@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { renderMarkdown } from "$lib/markdown";
+  import { renderMarkdown } from "../../lib/markdown";
 
   type Employee = {
     id: string;
