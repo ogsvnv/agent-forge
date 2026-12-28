@@ -1,7 +1,6 @@
 """Tests for the authenticated DSH Worker HTTP client."""
 
 import json
-from http.client import HTTPResponse
 from io import BytesIO
 from urllib.error import HTTPError
 from unittest.mock import patch
