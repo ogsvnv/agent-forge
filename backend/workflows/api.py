@@ -25,13 +25,14 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
         task = step.last_message or step.title
 
+    avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
     return {
         "id": agent.slug,
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
-        "duties": agent.duties,
-        "avatar_url": agent.avatar_url,
+        "avatar_url": avatar_url,
+        "is_hired": agent.is_hired,
         "state": state,
         "status": status,
         "task": task,
