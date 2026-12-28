@@ -37,7 +37,7 @@ def test_repository_clone_keeps_parent_commit_for_review(tmp_path):
     workspace = tmp_path / "workspace"
     repository = workspace / "repository"
     with (
-        patch("dsh_worker.tasks._git", side_effect=["", ""]) as git,
+        patch("dsh_worker.tasks._git", side_effect=["", "", ""]) as git,
         patch("dsh_worker.tasks.subprocess.run") as run,
     ):
         run.return_value.stdout = ""
