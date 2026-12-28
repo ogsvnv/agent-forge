@@ -414,6 +414,11 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             state = _read_state(state_file)
             if state["status"] != "new" and state.get("session_id") != session_id:
                 raise RuntimeError("Recovery state references a different DSH session")
+            has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
+            if state["status"] == "new" and has_saved_dsh_data:
+                raise RuntimeError(
+                    "DSH_HOME contains session data but the workspace recovery state is missing"
+                )
 
             if create_repository:
                 if state.get("repository_url"):
@@ -457,7 +462,6 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 state.setdefault("repository_url", repository_url)
                 state.setdefault("default_branch", base_branch)
 
-            has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
             _prepare_repository(
                 repository_url,
                 base_branch,
@@ -466,10 +470,6 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 branch_name,
             )
             dsh_home.mkdir(parents=True, exist_ok=True)
-            if state["status"] == "new" and has_saved_dsh_data:
-                raise RuntimeError(
-                    "DSH_HOME contains session data but the workspace recovery state is missing"
-                )
 
             if state["status"] in {"new", "repository_created"}:
                 _write_state(
