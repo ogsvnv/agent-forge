@@ -1,27 +1,36 @@
-"""Send DSH lifecycle events to the Django-owned event consumer."""
+"""Send DSH lifecycle events to the Django-owned internal API."""
 
+from functools import lru_cache
 from typing import Any
 
-from dsh_worker.celery import app
+from dsh_worker.api import WorkerApiClient
 
 
-def report_event(
+@lru_cache(maxsize=1)
+def _client() -> WorkerApiClient:
+    return WorkerApiClient()
+
+
+def report_event(  # noqa: PLR0913
     *,
     step_id: str,
+    worker_id: str,
     event_type: str,
     message: str,
     event_id: str,
     payload: dict[str, Any] | None = None,
 ) -> None:
-    """Publish an event for durable persistence by the Django Celery worker."""
-    app.send_task(
-        "workflows.tasks.consume_dsh_event",
-        kwargs={
-            "step_id": step_id,
-            "event_type": event_type,
-            "message": message,
-            "payload": payload or {},
-            "external_id": event_id,
-        },
-        queue="default",
+    """Persist a lifecycle event through Django's authenticated JSON API."""
+    _client().send_event(
+        step_id=step_id,
+        worker_id=worker_id,
+        event_type=event_type,
+        message=message,
+        event_id=event_id,
+        payload=payload,
     )
+
+
+def report_heartbeat(*, step_id: str, worker_id: str) -> None:
+    """Refresh the current worker heartbeat without adding a chat event."""
+    _client().heartbeat(step_id=step_id, worker_id=worker_id)

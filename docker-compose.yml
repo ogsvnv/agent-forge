@@ -54,6 +54,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - default
+      - dsh
     healthcheck:
       test:
         - CMD
@@ -88,6 +91,9 @@ services:
       context: ./dsh_worker
     environment:
       CELERY_BROKER_URL: redis://redis:6379/1
+      DSH_WORKER_API_URL: http://backend:8000/api/internal/v1/worker/
+      DSH_WORKER_API_TOKEN: ${DSH_WORKER_API_TOKEN:-}
+      DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS:-20}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
       DSH_PROVIDER: ${DSH_PROVIDER:-deepseek-official}

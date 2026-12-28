@@ -17,6 +17,15 @@ from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
 
 logger = logging.getLogger(__name__)
 
+
+class WorkerLeaseLost(Exception):
+    """Raised when an event comes from a worker that no longer owns the step."""
+
+    def __init__(self, message: str, code: str = "lease_lost"):
+        super().__init__(message)
+        self.code = code
+
+
 ACTIVE_STEP_STATUSES = (
     WorkflowStep.Status.QUEUED,
     WorkflowStep.Status.RUNNING,
@@ -183,6 +192,8 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     message: str = "",
     payload: dict[str, Any] | None = None,
     external_id: str | None = None,
+    expected_worker_id: str | None = None,
+    allow_worker_takeover: bool = False,
 ) -> WorkflowEvent:
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = dict(payload or {})
@@ -194,6 +205,14 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
             existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
             if existing:
                 return existing
+
+        if expected_worker_id:
+            if allow_worker_takeover:
+                if step.status in TERMINAL_STEP_STATUSES:
+                    raise WorkerLeaseLost("Этап уже завершён.", code="step_terminal")
+                step.worker_id = expected_worker_id
+            elif step.worker_id != expected_worker_id:
+                raise WorkerLeaseLost("Worker больше не владеет этим этапом.")
 
         text = message or str(
             event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type)
@@ -242,6 +261,15 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         )
 
         update_fields = set()
+        if expected_worker_id:
+            if target_status in TERMINAL_STEP_STATUSES:
+                step.worker_id = ""
+                update_fields.add("worker_id")
+            else:
+                step.heartbeat_at = timezone.now()
+                update_fields.add("heartbeat_at")
+                if allow_worker_takeover:
+                    update_fields.add("worker_id")
         if target_status and step.status not in TERMINAL_STEP_STATUSES:
             step.status = target_status
             update_fields.add("status")
