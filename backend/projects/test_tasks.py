@@ -1,6 +1,7 @@
 """Tests for company-wide tasks and position-based assignment."""
 
 from http import HTTPStatus
+from unittest.mock import patch
 
 from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
@@ -8,6 +9,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from projects.models import Project, ProjectTask
+from workflows.events import record_workflow_event
+from workflows.models import WorkflowEvent
+from workflows.orchestration import dispatch_ready_project_steps
 
 
 class ProjectTaskApiTests(TestCase):
@@ -75,6 +79,97 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(task.executor, self.executor)
         self.assertEqual(task.project, project)
         self.assertEqual(response.json()["task"]["executor"]["id"], self.executor.slug)
+
+    def test_create_task_creates_workflow_and_sends_employee_instructions_to_dsh(self):
+        self.executor.duties = "Подготавливает архитектурные решения."
+        self.executor.instructions = "Сначала изучи документацию проекта."
+        self.executor.save(update_fields=("duties", "instructions"))
+        project = Project.objects.create(
+            name="Проект задачи",
+            repository_url="https://github.com/ogsvnv/agent-forge",
+            default_branch="develop",
+        )
+
+        with patch("workflows.tasks.dispatch_project_workflows.delay") as schedule:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self._create_task(project_id=str(project.pk))
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        schedule.assert_called_once_with()
+        task = ProjectTask.objects.get()
+        step = task.workflow_step
+        self.assertEqual(step.agent, self.executor)
+        self.assertEqual(step.task, task)
+        self.assertEqual(step.status, "queued")
+        self.assertIn(self.executor.duties, step.prompt)
+        self.assertIn(self.executor.instructions, step.prompt)
+        self.assertIn("Подготовить отчёт", step.prompt)
+        self.assertIn("Собрать результаты работы.", step.prompt)
+        self.assertIn("git@github.com:ogsvnv/agent-forge.git", step.prompt)
+        self.assertIn("Ветка-основа: develop", step.prompt)
+        self.assertEqual(response.json()["task"]["workflow_step"]["id"], str(step.pk))
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            return_value="dsh-task-123",
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+
+        self.assertEqual(enqueue.call_args.kwargs["step_id"], str(step.pk))
+        self.assertIn(self.executor.instructions, enqueue.call_args.kwargs["prompt"])
+        self.assertIn("Подготовить отчёт", enqueue.call_args.kwargs["prompt"])
+        task.refresh_from_db()
+        step.refresh_from_db()
+        self.assertEqual(task.status, ProjectTask.Status.IN_PROGRESS)
+        self.assertEqual(step.celery_task_id, "dsh-task-123")
+
+    def test_executor_is_locked_until_dsh_reports_a_terminal_event(self):
+        response = self._create_task()
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        task = ProjectTask.objects.get()
+        step = task.workflow_step
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.started",
+            message="DSH приступил к выполнению.",
+            external_id="task-lock-started",
+        )
+        task.refresh_from_db()
+        self.assertEqual(task.status, ProjectTask.Status.IN_PROGRESS)
+
+        duplicate = self._create_task(title="Вторая задача")
+        self.assertEqual(duplicate.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(ProjectTask.objects.count(), 1)
+
+        manual_completion = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"status": ProjectTask.Status.COMPLETED},
+            content_type="application/json",
+        )
+        self.assertEqual(manual_completion.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(
+            self.client.delete(reverse("project-task-detail", kwargs={"task_id": task.pk})).status_code,
+            HTTPStatus.CONFLICT,
+        )
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Работа завершена.",
+            payload={"result": "Готовый результат."},
+            external_id="task-lock-completed",
+        )
+        task.refresh_from_db()
+        step.refresh_from_db()
+        self.assertEqual(task.status, ProjectTask.Status.COMPLETED)
+        self.assertEqual(step.status, "succeeded")
+
+        next_task = self._create_task(title="Задача после завершения")
+        self.assertEqual(next_task.status_code, HTTPStatus.CREATED)
+        self.assertEqual(ProjectTask.objects.count(), 2)
 
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)

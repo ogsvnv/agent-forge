@@ -1,17 +1,22 @@
 """API for company-wide project tasks and their assignment options."""
 
 import json
+import logging
 from http import HTTPStatus
 from uuid import UUID
 
 from accounts.decorators import api_login_required
+from django.core.exceptions import ObjectDoesNotExist
 from agents.models import AgentPosition, AgentProfile
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
 
 from projects.models import Project, ProjectTask
+
+logger = logging.getLogger(__name__)
+ACTIVE_WORKFLOW_STEP_STATUSES = {"queued", "running", "review", "waiting"}
 
 MAX_TITLE_LENGTH = 160
 MAX_DESCRIPTION_LENGTH = 5000
@@ -25,6 +30,16 @@ EDITABLE_FIELDS = {
 }
 
 
+def _schedule_task_dispatch() -> None:
+    """Wake the workflow dispatcher after a task and its step are committed."""
+    from workflows.tasks import dispatch_project_workflows  # noqa: PLC0415
+
+    try:
+        dispatch_project_workflows.delay()
+    except Exception:
+        logger.exception("Unable to schedule DSH dispatch after task creation")
+
+
 def _parse_payload(request) -> dict | None:
     try:
         payload = json.loads(request.body or b"{}")
@@ -33,7 +48,16 @@ def _parse_payload(request) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
+def _get_workflow_step(task: ProjectTask):
+    """Return the optional workflow step linked to a task."""
+    try:
+        return task.workflow_step
+    except ObjectDoesNotExist:
+        return None
+
+
 def _serialize_task(task: ProjectTask) -> dict:
+    workflow_step = _get_workflow_step(task)
     return {
         "id": task.pk,
         "title": task.title,
@@ -49,6 +73,22 @@ def _serialize_task(task: ProjectTask) -> dict:
         },
         "status": task.status,
         "status_label": task.get_status_display(),
+        "workflow_step": (
+            {
+                "id": str(workflow_step.pk),
+                "status": workflow_step.status,
+                "last_message": workflow_step.last_message,
+                "result": workflow_step.result,
+                "started_at": (
+                    workflow_step.started_at.isoformat() if workflow_step.started_at else None
+                ),
+                "finished_at": (
+                    workflow_step.finished_at.isoformat() if workflow_step.finished_at else None
+                ),
+            }
+            if workflow_step
+            else None
+        ),
         "created_at": task.created_at.isoformat(),
         "updated_at": task.updated_at.isoformat(),
     }
@@ -152,7 +192,9 @@ def task_options(request):
 def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""
     if request.method == "GET":
-        tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
+        tasks = ProjectTask.objects.select_related(
+            "project", "position", "executor", "workflow_step"
+        ).all()
         return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
 
     payload = _parse_payload(request)
@@ -187,25 +229,39 @@ def task_list(request):  # noqa: PLR0911
             status=HTTPStatus.BAD_REQUEST,
         )
 
-    with transaction.atomic():
-        position, executor, error = _resolve_assignment(
-            payload.get("position_id"), payload.get("executor_id")
-        )
-        if error:
-            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-        project, error = _resolve_project(payload.get("project_id"))
-        if error:
-            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+    try:
+        with transaction.atomic():
+            position, executor, error = _resolve_assignment(
+                payload.get("position_id"), payload.get("executor_id")
+            )
+            if error:
+                return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+            project, error = _resolve_project(payload.get("project_id"))
+            if error:
+                return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
 
-        task = ProjectTask.objects.create(
-            title=title,
-            description=description,
-            project=project,
-            position=position,
-            executor=executor,
-        )
+            task = ProjectTask.objects.create(
+                title=title,
+                description=description,
+                project=project,
+                position=position,
+                executor=executor,
+            )
+            from workflows.orchestration import create_task_workflow  # noqa: PLC0415
 
-    task = ProjectTask.objects.select_related("project", "position", "executor").get(pk=task.pk)
+            create_task_workflow(task)
+            transaction.on_commit(_schedule_task_dispatch)
+    except IntegrityError:
+        return JsonResponse(
+            {"detail": "Исполнитель уже выполняет другую задачу или этап workflow."},
+            status=HTTPStatus.CONFLICT,
+        )
+    except ValueError as error:
+        return JsonResponse({"detail": str(error)}, status=HTTPStatus.BAD_REQUEST)
+
+    task = ProjectTask.objects.select_related(
+        "project", "position", "executor", "workflow_step"
+    ).get(pk=task.pk)
     return JsonResponse({"task": _serialize_task(task)}, status=HTTPStatus.CREATED)
 
 
@@ -215,10 +271,18 @@ def task_list(request):  # noqa: PLR0911
 def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     """Update or delete a company-wide project task."""
     task = get_object_or_404(
-        ProjectTask.objects.select_related("project", "position", "executor"),
+        ProjectTask.objects.select_related(
+            "project", "position", "executor", "workflow_step"
+        ),
         pk=task_id,
     )
+    workflow_step = _get_workflow_step(task)
     if request.method == "DELETE":
+        if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:
+            return JsonResponse(
+                {"detail": "Нельзя удалить задачу, пока её выполняет DSH."},
+                status=HTTPStatus.CONFLICT,
+            )
         task.delete()
         return HttpResponse(status=HTTPStatus.NO_CONTENT)
 
@@ -233,6 +297,21 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         return JsonResponse(
             {"detail": "Переданы неизвестные поля задачи."},
             status=HTTPStatus.BAD_REQUEST,
+        )
+    if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:
+        return JsonResponse(
+            {"detail": "Задача уже передана DSH; её нельзя изменять до завершения выполнения."},
+            status=HTTPStatus.CONFLICT,
+        )
+    if workflow_step and "status" in payload:
+        return JsonResponse(
+            {"detail": "Статус связанной задачи устанавливается по событиям DSH."},
+            status=HTTPStatus.CONFLICT,
+        )
+    if workflow_step and {"position_id", "executor_id"}.intersection(payload):
+        return JsonResponse(
+            {"detail": "Исполнитель зафиксирован в истории выполнения задачи."},
+            status=HTTPStatus.CONFLICT,
         )
 
     updates = {}

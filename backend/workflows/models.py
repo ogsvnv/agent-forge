@@ -54,6 +54,13 @@ class WorkflowStep(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     run = models.ForeignKey(WorkflowRun, on_delete=models.CASCADE, related_name="steps")
+    task = models.OneToOneField(
+        "projects.ProjectTask",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="workflow_step",
+    )
     agent = models.ForeignKey(AgentProfile, on_delete=models.PROTECT, related_name="steps")
     key = models.SlugField(max_length=40)
     title = models.CharField(max_length=200)
