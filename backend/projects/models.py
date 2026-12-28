@@ -154,6 +154,7 @@ class ProjectStage(models.Model):
     def __str__(self) -> str:
         return f"{self.project}: {self.number}. {self.title}"
 
+
 class ProjectTask(models.Model):
     """A company-wide task assigned to an employee in a specific position."""
 

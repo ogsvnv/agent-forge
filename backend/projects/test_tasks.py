@@ -175,9 +175,7 @@ class ProjectTaskApiTests(TestCase):
             title="Удалить",
         )
 
-        response = self.client.delete(
-            reverse("project-task-detail", kwargs={"task_id": task.pk})
-        )
+        response = self.client.delete(reverse("project-task-detail", kwargs={"task_id": task.pk}))
 
         self.assertEqual(response.status_code, HTTPStatus.NO_CONTENT)
         self.assertFalse(ProjectTask.objects.filter(pk=task.pk).exists())

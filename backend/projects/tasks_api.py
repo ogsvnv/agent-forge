@@ -39,9 +39,7 @@ def _serialize_task(task: ProjectTask) -> dict:
         "title": task.title,
         "description": task.description,
         "project": (
-            {"id": str(task.project_id), "name": task.project.name}
-            if task.project_id
-            else None
+            {"id": str(task.project_id), "name": task.project.name} if task.project_id else None
         ),
         "position": {"id": task.position_id, "name": task.position.name},
         "executor": {
