@@ -115,3 +115,24 @@ class WorkerApiClient:
             f"steps/{step_id}/heartbeat/",
             {"schema_version": "1.0", "worker_id": worker_id},
         )
+
+    def cleanup_candidates(self) -> list[str]:
+        """Fetch workspace IDs explicitly approved for cleanup by Django."""
+        response = self._post("cleanup/candidates/", {"schema_version": "1.0"})
+        step_ids = response.get("step_ids")
+        if not isinstance(step_ids, list) or not all(
+            isinstance(step_id, str) for step_id in step_ids
+        ):
+            raise WorkerApiError("Worker API вернул некорректный список очистки.")
+        return step_ids
+
+    def acknowledge_workspace_cleanup(self, step_ids: list[str]) -> int:
+        """Acknowledge filesystem cleanup for a batch of terminal workflow steps."""
+        response = self._post(
+            "cleanup/complete/",
+            {"schema_version": "1.0", "step_ids": step_ids},
+        )
+        updated = response.get("updated")
+        if isinstance(updated, bool) or not isinstance(updated, int) or updated < 0:
+            raise WorkerApiError("Worker API вернул некорректное число подтверждений.")
+        return updated

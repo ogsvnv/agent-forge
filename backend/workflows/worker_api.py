@@ -2,10 +2,13 @@
 
 import hmac
 import json
+from datetime import timedelta
 from functools import wraps
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -18,6 +21,7 @@ MAX_REQUEST_BYTES = 1_048_576
 MAX_WORKER_ID_LENGTH = 120
 MAX_EVENT_MESSAGE_LENGTH = 2000
 MAX_EVENT_ID_LENGTH = 255
+MAX_CLEANUP_BATCH_SIZE = 100
 SUPPORTED_EVENT_TYPES = frozenset(
     {
         "dsh.started",
@@ -178,3 +182,92 @@ def worker_heartbeat(request, step_id):
         step.save(update_fields=("heartbeat_at",))
 
     return JsonResponse({"schema_version": "1.0", "ok": True})
+
+
+@csrf_exempt
+@require_POST
+@dsh_worker_required
+def worker_cleanup_candidates(request):
+    """Return terminal workflow steps whose workspace retention has expired."""
+    _, error = _read_json(request)
+    if error:
+        return error
+
+    now = timezone.now()
+    completed_cutoff = now - timedelta(days=settings.DSH_WORKSPACE_RETENTION_DAYS)
+    cancelled_cutoff = now - timedelta(days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS)
+    candidates = (
+        WorkflowStep.objects.filter(workspace_cleaned_at__isnull=True)
+        .filter(
+            Q(
+                status__in=(
+                    WorkflowStep.Status.SUCCEEDED,
+                    WorkflowStep.Status.FAILED,
+                ),
+                finished_at__lte=completed_cutoff,
+            )
+            | Q(
+                status=WorkflowStep.Status.CANCELLED,
+                finished_at__lte=cancelled_cutoff,
+            )
+        )
+        .order_by("finished_at")
+        .values_list("pk", flat=True)[:MAX_CLEANUP_BATCH_SIZE]
+    )
+    return JsonResponse(
+        {
+            "schema_version": "1.0",
+            "step_ids": [str(step_id) for step_id in candidates],
+        }
+    )
+
+
+@csrf_exempt
+@require_POST
+@dsh_worker_required
+def worker_cleanup_complete(request):
+    """Mark workspaces as cleaned after the worker confirms filesystem removal."""
+    payload, error = _read_json(request)
+    if error:
+        return error
+
+    raw_step_ids = payload.get("step_ids")
+    if (
+        not isinstance(raw_step_ids, list)
+        or not raw_step_ids
+        or len(raw_step_ids) > MAX_CLEANUP_BATCH_SIZE
+        or any(not isinstance(step_id, str) for step_id in raw_step_ids)
+    ):
+        return JsonResponse(
+            {"detail": f"step_ids должен содержать от 1 до {MAX_CLEANUP_BATCH_SIZE} UUID."},
+            status=400,
+        )
+
+    try:
+        step_ids = [UUID(step_id) for step_id in raw_step_ids]
+    except ValueError:
+        return JsonResponse({"detail": "step_ids содержит некорректный UUID."}, status=400)
+
+    now = timezone.now()
+    completed_cutoff = now - timedelta(days=settings.DSH_WORKSPACE_RETENTION_DAYS)
+    cancelled_cutoff = now - timedelta(days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS)
+    eligible_steps = Q(
+        status__in=(
+            WorkflowStep.Status.SUCCEEDED,
+            WorkflowStep.Status.FAILED,
+        ),
+        finished_at__lte=completed_cutoff,
+    ) | Q(
+        status=WorkflowStep.Status.CANCELLED,
+        finished_at__lte=cancelled_cutoff,
+    )
+    updated = (
+        WorkflowStep.objects.filter(
+            pk__in=step_ids,
+            workspace_cleaned_at__isnull=True,
+        )
+        .filter(eligible_steps)
+        .update(workspace_cleaned_at=now, updated_at=now)
+    )
+
+    return JsonResponse({"schema_version": "1.0", "updated": updated})

@@ -1,3 +1,4 @@
+import fcntl
 import json
 import uuid
 from types import SimpleNamespace
@@ -247,3 +248,67 @@ def test_celery_task_has_graceful_and_hard_time_limits():
     soft_limit = tasks.execute_workflow_step.soft_time_limit
     assert soft_limit is not None
     assert tasks.execute_workflow_step.time_limit == soft_limit + TIME_LIMIT_GRACE_SECONDS
+
+
+def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypatch):
+    step_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    dsh_home = tmp_path / "dsh-home"
+    workspace = workspaces / step_id
+    session_home = dsh_home / step_id
+    state_file = workspaces / ".state" / f"{step_id}.json"
+    workspace.mkdir(parents=True)
+    session_home.mkdir(parents=True)
+    state_file.parent.mkdir()
+    (workspace / ".git").mkdir()
+    (session_home / "session.jsonl").write_text("session", encoding="utf-8")
+    state_file.write_text('{"status":"completed"}', encoding="utf-8")
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(dsh_home))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    with (
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+            return_value=[step_id],
+        ),
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            return_value=1,
+        ) as acknowledge,
+    ):
+        assert tasks.cleanup_workspaces() == 1
+
+    acknowledge.assert_called_once_with([step_id])
+    assert not workspace.exists()
+    assert not session_home.exists()
+    assert not state_file.exists()
+
+
+def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatch):
+    step_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    workspace = workspaces / step_id
+    workspace.mkdir(parents=True)
+    lock_path = workspaces / f".{step_id}.lock"
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    with lock_path.open("a", encoding="utf-8") as active_lock:
+        fcntl.flock(active_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (
+            patch(
+                "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+                return_value=[step_id],
+            ),
+            patch(
+                "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            ) as acknowledge,
+        ):
+            assert tasks.cleanup_workspaces() == 0
+
+    acknowledge.assert_not_called()
+    assert workspace.exists()
