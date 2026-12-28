@@ -1,3 +1,4 @@
+import fcntl
 import json
 import uuid
 from types import SimpleNamespace
@@ -264,6 +265,8 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     state_file.write_text('{"status":"completed"}', encoding="utf-8")
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
     monkeypatch.setenv("DSH_HOME", str(dsh_home))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
 
     with (
         patch(
@@ -284,8 +287,6 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
 
 
 def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatch):
-    import fcntl
-
     step_id = str(uuid.uuid4())
     workspaces = tmp_path / "workspaces"
     workspace = workspaces / step_id
@@ -293,6 +294,8 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
     lock_path = workspaces / f".{step_id}.lock"
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
     monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
 
     with lock_path.open("a", encoding="utf-8") as active_lock:
         fcntl.flock(active_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

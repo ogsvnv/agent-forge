@@ -21,6 +21,7 @@ MAX_REQUEST_BYTES = 1_048_576
 MAX_WORKER_ID_LENGTH = 120
 MAX_EVENT_MESSAGE_LENGTH = 2000
 MAX_EVENT_ID_LENGTH = 255
+MAX_CLEANUP_BATCH_SIZE = 100
 SUPPORTED_EVENT_TYPES = frozenset(
     {
         "dsh.started",
@@ -213,7 +214,7 @@ def worker_cleanup_candidates(request):
             )
         )
         .order_by("finished_at")
-        .values_list("pk", flat=True)[:100]
+        .values_list("pk", flat=True)[:MAX_CLEANUP_BATCH_SIZE]
     )
     return JsonResponse(
         {
@@ -236,11 +237,11 @@ def worker_cleanup_complete(request):
     if (
         not isinstance(raw_step_ids, list)
         or not raw_step_ids
-        or len(raw_step_ids) > 100
+        or len(raw_step_ids) > MAX_CLEANUP_BATCH_SIZE
         or any(not isinstance(step_id, str) for step_id in raw_step_ids)
     ):
         return JsonResponse(
-            {"detail": "step_ids должен содержать от 1 до 100 UUID."},
+            {"detail": f"step_ids должен содержать от 1 до {MAX_CLEANUP_BATCH_SIZE} UUID."},
             status=400,
         )
 
