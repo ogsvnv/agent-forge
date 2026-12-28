@@ -219,47 +219,57 @@ def _prepare_next_step(run_id: str) -> str | None:
 
 
 def _dispatch_step(step_id: str) -> bool:
-    step = WorkflowStep.objects.select_related("agent", "run__project").get(pk=step_id)
-    if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
-        return False
-    project = step.run.project
-    if project is None:
-        return False
     try:
-        repository_url = normalize_github_repository_url(project.repository_url)
-        record_workflow_event(
-            step_id=step.pk,
-            source=WorkflowEvent.Source.SYSTEM,
-            event_type="step.assigned",
-            message=(
-                f"{step.agent.name} получил задачу «{step.title}» "
-                f"по проекту «{project.name}»."
-            ),
-            external_id=f"step-assigned:{step.pk}",
-        )
-        task_id = enqueue_dsh_execution(
-            step_id=str(step.pk),
-            repository_url=repository_url,
-            base_branch=step.base_branch,
-            prompt=step.prompt,
-            task_id=f"workflow-step-{step.pk}",
-        )
-        WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
-            celery_task_id=task_id, updated_at=timezone.now()
-        )
+        with transaction.atomic():
+            step = (
+                WorkflowStep.objects.select_for_update()
+                .select_related("agent", "run__project")
+                .get(pk=step_id)
+            )
+            if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
+                return False
+            project = step.run.project
+            if project is None:
+                return False
+
+            repository_url = normalize_github_repository_url(project.repository_url)
+            record_workflow_event(
+                step_id=step.pk,
+                source=WorkflowEvent.Source.SYSTEM,
+                event_type="step.assigned",
+                message=(
+                    f"{step.agent.name} получил задачу «{step.title}» "
+                    f"по проекту «{project.name}»."
+                ),
+                external_id=f"step-assigned:{step.pk}",
+            )
+            task_id = enqueue_dsh_execution(
+                step_id=str(step.pk),
+                repository_url=repository_url,
+                base_branch=step.base_branch,
+                prompt=step.prompt,
+                task_id=f"workflow-step-{step.pk}",
+            )
+            WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
+                celery_task_id=task_id,
+                updated_at=timezone.now(),
+            )
         return True
     except Exception as error:
-        logger.exception("Unable to dispatch workflow step %s", step.pk)
-        record_workflow_event(
-            step_id=step.pk,
-            source=WorkflowEvent.Source.SYSTEM,
-            event_type="step.failed",
-            message=(
-                f"Не удалось передать задачу DSH Worker: "
-                f"{type(error).__name__}: {error}"
-            )[:1000],
-            external_id=f"step-dispatch-failed:{step.pk}",
-        )
+        logger.exception("Unable to dispatch workflow step %s", step_id)
+        try:
+            record_workflow_event(
+                step_id=step_id,
+                source=WorkflowEvent.Source.SYSTEM,
+                event_type="step.failed",
+                message=(
+                    f"Не удалось передать задачу DSH Worker: "
+                    f"{type(error).__name__}: {error}"
+                )[:1000],
+                external_id=f"step-dispatch-failed:{step_id}",
+            )
+        except Exception:
+            logger.exception("Unable to persist dispatch failure for workflow step %s", step_id)
         return False
 
 
