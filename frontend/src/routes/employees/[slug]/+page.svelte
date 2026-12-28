@@ -22,6 +22,7 @@
     instructions: string;
     avatar_url: string;
     tasks_count: number;
+    is_hired: boolean;
     tasks: EmployeeTask[];
   };
 
@@ -32,6 +33,7 @@
   let notice = $state("");
   let isLoading = $state(true);
   let isSubmitting = $state(false);
+  let isDismissing = $state(false);
 
   const employeeSlug = $derived(page.params.slug ?? "");
   const activeCount = $derived(
@@ -84,6 +86,38 @@
       loadError = error instanceof Error ? error.message : "Ошибка загрузки профиля.";
     } finally {
       isLoading = false;
+    }
+  }
+
+  async function dismissEmployee(): Promise<void> {
+    if (!employee || !employee.is_hired || isDismissing) return;
+    const confirmed = window.confirm(
+      "Уволить " +
+        employee.name +
+        "? Профиль, аватар, инструкции, задачи и история workflow будут удалены без возможности восстановления."
+    );
+    if (!confirmed) return;
+
+    isDismissing = true;
+    loadError = "";
+    notice = "";
+    try {
+      const response = await fetch("/api/v1/agents/" + employee.id + "/", {
+        method: "DELETE",
+        headers: {
+          Accept: "application/json",
+          "X-CSRFToken": csrfToken()
+        }
+      });
+      if (!response.ok) {
+        const payload = (await response.json()) as { detail?: string };
+        throw new Error(payload.detail || "Не удалось уволить сотрудника.");
+      }
+      await goto("/employees");
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка увольнения сотрудника.";
+    } finally {
+      isDismissing = false;
     }
   }
 
@@ -187,7 +221,19 @@
       <h1>{employee.name}</h1>
       <p>{employee.role}</p>
     </div>
-    <a class="back-link" href="/employees">← Все сотрудники</a>
+    <div class="profile-actions">
+      {#if employee.is_hired}
+        <button
+          class="dismiss-button"
+          type="button"
+          onclick={dismissEmployee}
+          disabled={isDismissing}
+        >
+          {isDismissing ? "Увольняем…" : "Уволить"}
+        </button>
+      {/if}
+      <a class="back-link" href="/employees">← Все сотрудники</a>
+    </div>
   </section>
 
   {#if loadError}<div class="notice error" role="alert">{loadError}</div>{/if}
@@ -309,6 +355,10 @@
 {/if}
 
 <style>
+  .profile-actions { display: flex; align-items: center; gap: 12px; }
+  .dismiss-button { min-height: 37px; padding: 0 13px; border: 1px solid #e7c7c1; border-radius: 9px; color: #a14d44; background: #fff8f7; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
+  .dismiss-button:hover { border-color: #d79d94; background: #fdf0ee; }
+  .dismiss-button:disabled { cursor: wait; opacity: .6; }
   .back-link { color: #54705d; font-size: 12px; font-weight: 650; white-space: nowrap; }
   .back-link:hover { color: #244d3b; }
   .state-panel { padding: 30px; color: #87948a; font-size: 11px; text-align: center; }
@@ -390,5 +440,6 @@
     .form-footer { align-items: flex-start; flex-direction: column; }
     .form-footer button { width: 100%; }
     .page-heading { align-items: flex-start; flex-direction: column; }
+    .profile-actions { width: 100%; justify-content: space-between; }
   }
 </style>
