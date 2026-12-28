@@ -1,8 +1,8 @@
-"""Admin configuration for AI employee profiles."""
+"""Admin configuration for AI employee profiles and their tasks."""
 
 from django.contrib import admin
 
-from agents.models import AgentProfile
+from agents.models import AgentProfile, AgentTask
 
 
 @admin.register(AgentProfile)
@@ -12,4 +12,13 @@ class AgentProfileAdmin(admin.ModelAdmin):
     list_display = ("name", "role", "slug", "sort_order", "is_active")
     list_editable = ("sort_order", "is_active")
     list_filter = ("is_active",)
-    search_fields = ("name", "role", "slug")
+    search_fields = ("name", "role", "slug", "duties")
+
+
+@admin.register(AgentTask)
+class AgentTaskAdmin(admin.ModelAdmin):
+    """Manage employee task records."""
+
+    list_display = ("title", "agent", "status", "created_at", "updated_at")
+    list_filter = ("status", "agent")
+    search_fields = ("title", "description", "agent__name")

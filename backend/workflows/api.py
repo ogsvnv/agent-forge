@@ -30,6 +30,8 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
+        "duties": agent.duties,
+        "avatar_url": agent.avatar_url,
         "state": state,
         "status": status,
         "task": task,

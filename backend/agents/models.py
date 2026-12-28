@@ -1,4 +1,4 @@
-"""Persistent profiles for AI employees shown in the office."""
+"""Persistent AI employee profiles and their manually managed tasks."""
 
 from django.db import models
 
@@ -10,6 +10,8 @@ class AgentProfile(models.Model):
     name = models.CharField(max_length=80)
     initials = models.CharField(max_length=4)
     role = models.CharField(max_length=100)
+    duties = models.TextField(blank=True)
+    avatar_url = models.URLField(max_length=500, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -22,3 +24,31 @@ class AgentProfile(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} — {self.role}"
+
+
+class AgentTask(models.Model):
+    """A task tracked on an individual employee's profile."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "В плане"
+        IN_PROGRESS = "in_progress", "Выполняется"
+        COMPLETED = "completed", "Выполнена"
+
+    agent = models.ForeignKey(AgentProfile, on_delete=models.CASCADE, related_name="tasks")
+    title = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Задача сотрудника"
+        verbose_name_plural = "Задачи сотрудников"
+
+    def __str__(self) -> str:
+        return f"{self.agent.name}: {self.title}"

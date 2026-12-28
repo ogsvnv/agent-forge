@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { onMount, tick } from "svelte";
 
-  type AgentId = "project-manager" | "architect" | "developer" | "reviewer" | "tester" | "release";
+  type AgentId = "hr" | "project-manager" | "architect" | "developer" | "reviewer" | "tester" | "release";
   type AgentState = "working" | "review" | "idle";
   type Agent = {
     id: AgentId;
@@ -95,6 +95,10 @@
   function selectAgent(id: AgentId): void {
     if (id === "project-manager") {
       void goto("/projects");
+      return;
+    }
+    if (id === "hr") {
+      void goto("/employees");
       return;
     }
     selectedAgentId = id;
@@ -348,6 +352,24 @@
                 <circle class="station-dot" cx="870" cy="129" r="5"/>
                 <text class="station-name" x="795" y="246">{agentById("reviewer")?.name ?? "Reviewer"}</text>
                 <text class="station-role" x="795" y="260">{agentById("reviewer")?.role ?? "Code Reviewer"}</text>
+              </g>
+
+              <!-- Рабочее место HR -->
+              <g class="station" class:state-working={getAgentState("hr") === "working"} class:state-review={getAgentState("hr") === "review"} class:state-idle={getAgentState("hr") === "idle"} class:selected={selectedAgentId === "hr"} class:is-hidden={!isVisible("hr")} data-agent="hr" data-state={getAgentState("hr")} tabindex="0" role="button" aria-label="Открыть список сотрудников через HR" aria-pressed={selectedAgentId === "hr"} onclick={() => selectAgent("hr")} onkeydown={(event) => handleStationKeydown(event, "hr")}>
+                <rect class="desk-top" x="300" y="316" width="96" height="78" rx="9" filter="url(#desk-shadow)"/>
+                <rect class="monitor" x="323" y="327" width="50" height="32" rx="4"/>
+                <rect class="monitor-screen" x="327" y="331" width="42" height="22" rx="2" fill="#c7d8c8"/>
+                <path d="M332 338h30m-30 5h22" stroke="#edf5ed" stroke-width="2" stroke-linecap="round"/>
+                <rect x="339" y="360" width="18" height="3" rx="1.5" fill="#c2cec4"/>
+                <rect class="keyboard" x="327" y="370" width="42" height="7" rx="3"/>
+                <circle class="chair" cx="348" cy="411" r="15"/>
+                <circle class="avatar-ring" cx="348" cy="408" r="13"/>
+                <circle class="avatar-face" cx="348" cy="404" r="5"/>
+                <path class="avatar-body" d="M338 414q10-13 20 0v3h-20z" fill="#52765a"/>
+                <text class="avatar-initials" x="348" y="429">{agentById("hr")?.initials ?? "HR"}</text>
+                <circle class="station-dot" cx="383" cy="326" r="5"/>
+                <text class="station-name" x="348" y="443">{agentById("hr")?.name ?? "HR"}</text>
+                <text class="station-role" x="348" y="457">{agentById("hr")?.role ?? "HR-менеджер"}</text>
               </g>
 
               <!-- Стол тестировщика -->

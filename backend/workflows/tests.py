@@ -35,12 +35,12 @@ class OfficeApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()
-        self.assertEqual(payload["counts"]["total"], 6)
+        self.assertEqual(payload["counts"]["total"], 7)
         self.assertEqual(payload["counts"]["working"], 0)
         self.assertEqual(payload["counts"]["review"], 0)
         self.assertEqual(
             {agent["id"] for agent in payload["agents"]},
-            {"project-manager", "architect", "developer", "reviewer", "tester", "release"},
+            {"hr", "project-manager", "architect", "developer", "reviewer", "tester", "release"},
         )
         self.assertEqual(payload["events"], [])
 

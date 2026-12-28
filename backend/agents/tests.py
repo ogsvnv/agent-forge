@@ -1,0 +1,123 @@
+"""Tests for the employee directory and personal task API."""
+
+from http import HTTPStatus
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from agents.models import AgentProfile, AgentTask
+
+
+class AgentDirectoryApiTests(TestCase):
+    """Verify employee profiles and tasks are persisted and authenticated."""
+
+    def setUp(self):
+        self.client.force_login(
+            get_user_model().objects.create_superuser(
+                username="agents-admin",
+                email="agents@example.com",
+                password="test-pass-123",
+            )
+        )
+        self.agent = AgentProfile.objects.get(slug="developer")
+
+    def test_hr_is_included_in_default_employee_directory(self):
+        hr = AgentProfile.objects.get(slug="hr")
+
+        self.assertEqual(hr.name, "HR")
+        self.assertEqual(hr.role, "HR-менеджер")
+        self.assertTrue(hr.duties)
+
+    def test_agent_list_returns_profiles_and_task_counts(self):
+        AgentTask.objects.create(agent=self.agent, title="Добавить endpoint")
+
+        response = self.client.get(reverse("agents-list"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()
+        self.assertEqual(len(payload["agents"]), 7)
+        developer = next(item for item in payload["agents"] if item["id"] == "developer")
+        self.assertEqual(developer["tasks_count"], 1)
+        self.assertTrue(developer["duties"])
+        self.assertEqual(developer["avatar_url"], "")
+
+    def test_agent_detail_returns_profile_and_tasks(self):
+        task = AgentTask.objects.create(
+            agent=self.agent,
+            title="Добавить API",
+            description="Реализовать REST endpoint.",
+        )
+
+        response = self.client.get(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug})
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()["agent"]
+        self.assertEqual(payload["id"], "developer")
+        self.assertEqual(payload["tasks"][0]["id"], task.pk)
+        self.assertEqual(payload["tasks"][0]["status"], AgentTask.Status.PENDING)
+
+    def test_employee_can_receive_a_task(self):
+        response = self.client.post(
+            reverse("agent-task-list", kwargs={"agent_slug": self.agent.slug}),
+            data={"title": "Реализовать каталог", "description": "Добавить страницы."},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        task = AgentTask.objects.get(agent=self.agent)
+        self.assertEqual(task.title, "Реализовать каталог")
+        self.assertEqual(task.status, AgentTask.Status.PENDING)
+        self.assertEqual(response.json()["task"]["description"], "Добавить страницы.")
+
+    def test_task_creation_rejects_blank_title(self):
+        response = self.client.post(
+            reverse("agent-task-list", kwargs={"agent_slug": self.agent.slug}),
+            data={"title": "   "},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(AgentTask.objects.exists())
+
+    def test_task_status_can_be_updated(self):
+        task = AgentTask.objects.create(agent=self.agent, title="Проверить изменения")
+
+        response = self.client.patch(
+            reverse(
+                "agent-task-detail",
+                kwargs={"agent_slug": self.agent.slug, "task_id": task.pk},
+            ),
+            data={"status": AgentTask.Status.IN_PROGRESS},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        task.refresh_from_db()
+        self.assertEqual(task.status, AgentTask.Status.IN_PROGRESS)
+
+    def test_task_cannot_be_changed_through_another_employee(self):
+        task = AgentTask.objects.create(agent=self.agent, title="Личная задача")
+        hr = AgentProfile.objects.get(slug="hr")
+
+        response = self.client.patch(
+            reverse(
+                "agent-task-detail",
+                kwargs={"agent_slug": hr.slug, "task_id": task.pk},
+            ),
+            data={"status": AgentTask.Status.COMPLETED},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+        task.refresh_from_db()
+        self.assertEqual(task.status, AgentTask.Status.PENDING)
+
+    def test_anonymous_user_cannot_access_employee_directory(self):
+        self.client.logout()
+
+        response = self.client.get(reverse("agents-list"))
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
