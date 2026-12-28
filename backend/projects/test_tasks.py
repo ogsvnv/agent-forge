@@ -8,6 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from projects.models import Project, ProjectTask
+from workflows.models import WorkflowRun, WorkflowStep
 
 
 class ProjectTaskApiTests(TestCase):
@@ -167,6 +168,38 @@ class ProjectTaskApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
         self.assertTrue(AgentProfile.objects.filter(pk=self.executor.pk).exists())
+
+    def test_workflow_managed_task_cannot_be_manually_changed_or_deleted(self):
+        project = Project.objects.create(name="Управляемый workflow проект")
+        run = WorkflowRun.objects.get(project=project)
+        step = WorkflowStep.objects.create(
+            run=run,
+            agent=self.executor,
+            key="intake",
+            title="Приём и уточнение задачи",
+        )
+        task = ProjectTask.objects.create(
+            project=project,
+            position=self.position,
+            executor=self.executor,
+            workflow_step=step,
+            title="Связанная задача",
+        )
+
+        update_response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"status": ProjectTask.Status.COMPLETED},
+            content_type="application/json",
+        )
+        delete_response = self.client.delete(
+            reverse("project-task-detail", kwargs={"task_id": task.pk})
+        )
+
+        self.assertEqual(update_response.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(delete_response.status_code, HTTPStatus.CONFLICT)
+        task.refresh_from_db()
+        self.assertEqual(task.status, ProjectTask.Status.PENDING)
+        self.assertEqual(task.workflow_step, step)
 
     def test_task_can_be_deleted(self):
         task = ProjectTask.objects.create(

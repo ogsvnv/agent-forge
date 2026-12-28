@@ -32,7 +32,10 @@ PROFILE_FIELDS = (
     "instructions",
     "avatar_url",
     "remove_avatar",
+    "director_enabled",
+    "director_interval_minutes",
 )
+DIRECTOR_SETTINGS_FIELDS = frozenset({"director_enabled", "director_interval_minutes"})
 MAX_AVATAR_SIZE = 2 * 1024 * 1024
 AVATAR_SIGNATURES = {
     ".jpg": b"\xff\xd8\xff",
@@ -78,6 +81,11 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
         "is_on_vacation": agent.is_on_vacation,
+        "director_enabled": agent.director_enabled,
+        "director_interval_minutes": agent.director_interval_minutes,
+        "director_last_run_at": (
+            agent.director_last_run_at.isoformat() if agent.director_last_run_at else None
+        ),
         "tasks_count": task_count,
     }
     if include_tasks:
@@ -229,6 +237,37 @@ def _profile_avatar_updates(payload, uploaded_avatar, updates: dict) -> str | No
         updates["avatar_url"] = ""
     elif "avatar_url" in updates:
         updates["avatar"] = ""
+    return None
+
+
+def _director_settings_updates(agent, payload, updates: dict) -> str | None:
+    """Validate director-only automation settings."""
+    submitted_fields = DIRECTOR_SETTINGS_FIELDS.intersection(payload)
+    if not submitted_fields:
+        return None
+    if agent.slug != "director":
+        return "Настройки автоматизации доступны только в профиле директора."
+
+    if "director_enabled" in payload:
+        enabled = _parse_bool(payload["director_enabled"])
+        if enabled is None:
+            return "Параметр автоматизации директора должен быть логическим значением."
+        updates["director_enabled"] = enabled
+
+    if "director_interval_minutes" in payload:
+        value = payload["director_interval_minutes"]
+        if isinstance(value, bool):
+            return "Интервал должен быть целым числом от 1 до 1440 минут."
+        if isinstance(value, int):
+            interval = value
+        elif isinstance(value, str) and value.strip().isdigit():
+            interval = int(value.strip())
+        else:
+            return "Интервал должен быть целым числом от 1 до 1440 минут."
+        if not 1 <= interval <= 1440:
+            return "Интервал должен быть от 1 до 1440 минут."
+        updates["director_interval_minutes"] = interval
+
     return None
 
 
@@ -409,6 +448,9 @@ def _update_vacation(agent, is_on_vacation):
 def _update_profile(agent, payload, uploaded_avatar):
     """Apply validated profile edits and return the serialized profile."""
     error, updates = _profile_updates(payload, uploaded_avatar)
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+    error = _director_settings_updates(agent, payload, updates)
     if error:
         return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
     if not updates:

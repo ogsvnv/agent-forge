@@ -14,6 +14,7 @@
     executor: EmployeeOption;
     status: TaskStatus;
     status_label: string;
+    workflow_step: { id: string; key: string; status: string } | null;
     created_at: string;
     updated_at: string;
   };
@@ -336,7 +337,8 @@
                     class={"status-select " + task.status}
                     aria-label={"Статус задачи: " + task.title}
                     value={task.status}
-                    disabled={actionTaskId === task.id}
+                    disabled={actionTaskId === task.id || task.workflow_step !== null}
+                    title={task.workflow_step ? "Статус синхронизируется с workflow." : undefined}
                     onchange={(event) => void updateStatus(task, (event.currentTarget as HTMLSelectElement).value as TaskStatus)}
                   >
                     <option value="pending">В плане</option>
@@ -349,7 +351,7 @@
                 <td>
                   <div class="row-actions">
                     <button type="button" aria-label={"Изменить задачу " + task.title} onclick={() => openEditDialog(task)}>Изменить</button>
-                    <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} disabled={actionTaskId === task.id} onclick={() => void deleteTask(task)}>×</button>
+                    <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} title={task.workflow_step ? "Задача управляется workflow и не удаляется отдельно." : undefined} disabled={actionTaskId === task.id || task.workflow_step !== null} onclick={() => void deleteTask(task)}>×</button>
                   </div>
                 </td>
               </tr>

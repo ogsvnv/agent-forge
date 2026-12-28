@@ -183,6 +183,13 @@ class ProjectTask(models.Model):
         on_delete=models.PROTECT,
         related_name="assigned_project_tasks",
     )
+    workflow_step = models.OneToOneField(
+        "workflows.WorkflowStep",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_task",
+    )
     status = models.CharField(
         max_length=16,
         choices=Status.choices,

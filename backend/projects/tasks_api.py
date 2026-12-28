@@ -219,6 +219,11 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         pk=task_id,
     )
     if request.method == "DELETE":
+        if task.workflow_step_id:
+            return JsonResponse(
+                {"detail": "Задача выполняется workflow и не может быть удалена отдельно."},
+                status=HTTPStatus.CONFLICT,
+            )
         task.delete()
         return HttpResponse(status=HTTPStatus.NO_CONTENT)
 
@@ -300,6 +305,18 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         project, error = _resolve_project(payload["project_id"])
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        project_ids = {
+            project_id
+            for project_id in (task.project_id, project.pk if project else None)
+            if project_id is not None
+        }
+        if project_ids:
+            list(
+                Project.objects.select_for_update()
+                .filter(pk__in=project_ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
         updates["project"] = project
 
     if updates:

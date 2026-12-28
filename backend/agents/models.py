@@ -1,5 +1,6 @@
 """Persistent AI employee profiles and their manually managed tasks."""
 
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -45,6 +46,12 @@ class AgentProfile(models.Model):
     is_on_vacation = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
+    director_enabled = models.BooleanField(default=True)
+    director_interval_minutes = models.PositiveSmallIntegerField(
+        default=15,
+        validators=(MinValueValidator(1), MaxValueValidator(1440)),
+    )
+    director_last_run_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

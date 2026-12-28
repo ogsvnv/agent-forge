@@ -365,6 +365,30 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
+def ensure_initial_intake_step(run_id: str) -> str | None:
+    """Return the existing intake step or create it through normal workflow rules."""
+    run = WorkflowRun.objects.filter(pk=run_id).first()
+    if run is None:
+        return None
+    existing_step_id = run.steps.filter(key="intake").values_list("pk", flat=True).first()
+    if existing_step_id:
+        return str(existing_step_id)
+    if run.steps.exists():
+        return None
+
+    step_id = _prepare_next_step(run_id)
+    if step_id:
+        intake_step_id = WorkflowStep.objects.filter(pk=step_id, key="intake").values_list(
+            "pk", flat=True
+        ).first()
+        if intake_step_id:
+            return str(intake_step_id)
+    existing_step_id = WorkflowStep.objects.filter(run_id=run_id, key="intake").values_list(
+        "pk", flat=True
+    ).first()
+    return str(existing_step_id) if existing_step_id else None
+
+
 def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911
     try:
         with transaction.atomic():

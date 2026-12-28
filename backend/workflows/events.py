@@ -275,6 +275,22 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         run = WorkflowRun.objects.select_for_update().get(pk=step.run_id)
         _update_run_status(run)
         if run.project_id:
+            from projects.models import ProjectTask  # noqa: PLC0415
+
+            task_status = {
+                WorkflowStep.Status.QUEUED: ProjectTask.Status.PENDING,
+                WorkflowStep.Status.RUNNING: ProjectTask.Status.IN_PROGRESS,
+                WorkflowStep.Status.REVIEW: ProjectTask.Status.IN_PROGRESS,
+                WorkflowStep.Status.WAITING: ProjectTask.Status.BLOCKED,
+                WorkflowStep.Status.SUCCEEDED: ProjectTask.Status.COMPLETED,
+                WorkflowStep.Status.FAILED: ProjectTask.Status.BLOCKED,
+                WorkflowStep.Status.CANCELLED: ProjectTask.Status.BLOCKED,
+            }.get(step.status)
+            if task_status is not None:
+                ProjectTask.objects.filter(workflow_step=step).exclude(status=task_status).update(
+                    status=task_status,
+                    updated_at=timezone.now(),
+                )
             _sync_project_stages(step, step.status, text)
             if step.status == WorkflowStep.Status.FAILED:
                 Project.objects.filter(pk=run.project_id).update(
