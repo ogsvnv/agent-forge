@@ -189,6 +189,29 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(next_task.status_code, HTTPStatus.CREATED)
         self.assertEqual(ProjectTask.objects.count(), 2)
 
+    def test_dispatcher_picks_up_existing_pending_task_without_workflow(self):
+        task = ProjectTask.objects.create(
+            position=self.position,
+            executor=self.executor,
+            title="Уже созданная задача",
+            description="Передать её в DSH после обновления приложения.",
+        )
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            return_value="legacy-dsh-task",
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+
+        task.refresh_from_db()
+        step = task.workflow_step
+        self.assertEqual(task.status, ProjectTask.Status.IN_PROGRESS)
+        self.assertEqual(step.status, "queued")
+        self.assertIn("Уже созданная задача", step.prompt)
+        self.assertIn("Передать её в DSH после обновления приложения.", step.prompt)
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.kwargs["step_id"], str(step.pk))
+
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)
 

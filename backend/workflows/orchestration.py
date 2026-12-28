@@ -609,8 +609,57 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
         return False
 
 
+def _prepare_pending_task_steps(limit: int) -> None:
+    """Create workflow steps for legacy pending tasks not yet linked to DSH."""
+    busy_agent_ids = set(
+        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES).values_list(
+            "agent_id", flat=True
+        )
+    )
+    pending_tasks = ProjectTask.objects.filter(
+        status=ProjectTask.Status.PENDING,
+        workflow_step__isnull=True,
+    ).order_by("created_at").values_list("pk", "executor_id")[:limit]
+
+    for task_id, agent_id in pending_tasks:
+        if agent_id in busy_agent_ids:
+            continue
+        try:
+            with transaction.atomic():
+                task = (
+                    ProjectTask.objects.select_for_update()
+                    .select_related("project", "position", "executor")
+                    .get(pk=task_id)
+                )
+                if task.status != ProjectTask.Status.PENDING:
+                    continue
+                if WorkflowStep.objects.filter(task_id=task.pk).exists():
+                    continue
+
+                agent = AgentProfile.objects.select_for_update().get(pk=task.executor_id)
+                if WorkflowStep.objects.filter(
+                    agent=agent,
+                    status__in=ACTIVE_STEP_STATUSES,
+                ).exists():
+                    busy_agent_ids.add(agent.pk)
+                    continue
+
+                create_task_workflow(task)
+        except IntegrityError:
+            busy_agent_ids.add(agent_id)
+        except ValueError:
+            logger.exception("Unable to prepare legacy project task %s for DSH", task_id)
+            ProjectTask.objects.filter(
+                pk=task_id,
+                status=ProjectTask.Status.PENDING,
+            ).update(status=ProjectTask.Status.BLOCKED)
+        else:
+            busy_agent_ids.add(agent_id)
+
+
 def dispatch_ready_project_steps(limit: int = 100) -> int:
     """Dispatch queued task and project steps, then advance ready project workflows."""
+    _prepare_pending_task_steps(limit)
     dispatched = 0
     pending_step_ids = list(
         WorkflowStep.objects.filter(
