@@ -1,4 +1,4 @@
-"""Read-only API projection used by the live office page."""
+"""Read-only API projection used by the live office and team chat."""
 
 from accounts.decorators import api_login_required
 from agents.models import AgentProfile
@@ -41,7 +41,7 @@ def _serialize_agent(agent: AgentProfile) -> dict:
 @api_login_required
 @require_GET
 def office_summary(request):
-    """Return persisted employees, active workflow assignments, and recent events."""
+    """Return employee state and the latest persisted workflow events for the office chat."""
     active_steps = (
         WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
         .select_related("run")
@@ -54,14 +54,21 @@ def office_summary(request):
 
     working_count = sum(agent["state"] == "working" for agent in agents)
     review_count = sum(agent["state"] == "review" for agent in agents)
+    source_labels = dict(WorkflowEvent.Source.choices)
     events = [
         {
             "id": str(event.pk),
             "agent": event.step.agent.name,
+            "role": event.step.agent.role,
             "message": event.message or EVENT_MESSAGES.get(event.event_type, event.event_type),
+            "run_title": event.step.run.title,
+            "step_title": event.step.title,
+            "event_type": event.event_type,
+            "source": event.source,
+            "source_label": source_labels.get(event.source, event.source),
             "created_at": event.created_at.isoformat(),
         }
-        for event in WorkflowEvent.objects.select_related("step__agent")[:10]
+        for event in WorkflowEvent.objects.select_related("step__agent", "step__run")[:50]
     ]
 
     return JsonResponse(

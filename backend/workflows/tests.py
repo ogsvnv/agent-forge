@@ -63,6 +63,40 @@ class OfficeApiTests(TestCase):
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
         self.assertEqual(payload["counts"]["working"], 1)
 
+    def test_office_chat_returns_event_author_message_and_workflow_context(self):
+        agent = AgentProfile.objects.get(slug="architect")
+        run = WorkflowRun.objects.create(title="Подготовить архитектуру Agent Forge")
+        step = WorkflowStep.objects.create(
+            run=run,
+            agent=agent,
+            key="design",
+            title="Изучить структуру репозитория",
+        )
+        event = record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.message",
+            message="Изучил структуру репозитория и подготовил выводы.",
+            external_id="chat-message-1",
+        )
+
+        response = self.client.get(reverse("office-summary"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        message = response.json()["events"][0]
+        self.assertEqual(message["id"], str(event.pk))
+        self.assertEqual(message["agent"], "Architect")
+        self.assertEqual(message["role"], agent.role)
+        self.assertEqual(
+            message["message"],
+            "Изучил структуру репозитория и подготовил выводы.",
+        )
+        self.assertEqual(message["run_title"], run.title)
+        self.assertEqual(message["step_title"], step.title)
+        self.assertEqual(message["event_type"], "dsh.message")
+        self.assertEqual(message["source"], WorkflowEvent.Source.DSH)
+        self.assertEqual(message["source_label"], "DSH")
+
 
 class OfficeApiAuthenticationTests(TestCase):
     """Ensure the live office snapshot is private."""
