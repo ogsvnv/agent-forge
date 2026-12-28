@@ -2,7 +2,15 @@
 
 from django.contrib import admin
 
-from agents.models import AgentProfile, AgentTask
+from agents.models import AgentPosition, AgentProfile, AgentTask
+
+
+@admin.register(AgentPosition)
+class AgentPositionAdmin(admin.ModelAdmin):
+    """Manage reusable company positions and workflow mappings."""
+
+    list_display = ("name", "workflow_key", "created_at")
+    search_fields = ("name", "workflow_key")
 
 
 @admin.register(AgentProfile)

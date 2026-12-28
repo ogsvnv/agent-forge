@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 
-from agents.models import AgentProfile, AgentTask
+from agents.models import AgentPosition, AgentProfile, AgentTask
 
 
 class AgentDirectoryApiTests(TestCase):
@@ -75,9 +75,42 @@ class AgentDirectoryApiTests(TestCase):
         employee = AgentProfile.objects.get(slug="data-engineer")
         self.assertEqual(employee.name, "Data Engineer")
         self.assertEqual(employee.role, "Инженер данных")
+        self.assertEqual(employee.position.name, "Инженер данных")
+        self.assertIsNone(employee.position.workflow_key)
         self.assertIn("# Data Engineer", employee.instructions)
         self.assertTrue(employee.is_hired)
         self.assertEqual(response.json()["agent"]["id"], "data-engineer")
+
+    def test_position_dictionary_contains_standard_workflow_roles(self):
+        response = self.client.get(reverse("agent-positions"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        positions = response.json()["positions"]
+        developer = next(item for item in positions if item["workflow_key"] == "developer")
+        self.assertEqual(developer["name"], "Python-разработчик")
+
+    def test_hiring_standard_position_links_employee_to_workflow_role(self):
+        response = self.client.post(
+            reverse("agents-list"),
+            data={"name": "Ivan Developer", "role": "Python-разработчик"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        employee = AgentProfile.objects.get(slug="ivan-developer")
+        self.assertEqual(employee.position.workflow_key, "developer")
+        self.assertEqual(response.json()["agent"]["position_workflow_key"], "developer")
+
+    def test_position_dictionary_reuses_names_case_insensitively(self):
+        position = AgentPosition.objects.get(workflow_key="reviewer")
+        response = self.client.post(
+            reverse("agents-list"),
+            data={"name": "Developer Two", "role": position.name.upper()},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        employee = AgentProfile.objects.get(slug="developer-two")
+        self.assertEqual(employee.position_id, position.pk)
+        self.assertEqual(AgentPosition.objects.filter(name__iexact=position.name).count(), 1)
 
     def test_hire_employee_accepts_png_avatar(self):
         avatar = SimpleUploadedFile(
@@ -308,5 +341,12 @@ class AgentDirectoryApiTests(TestCase):
         self.client.logout()
 
         response = self.client.get(reverse("agents-list"))
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+    def test_anonymous_user_cannot_access_position_dictionary(self):
+        self.client.logout()
+
+        response = self.client.get(reverse("agent-positions"))
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)

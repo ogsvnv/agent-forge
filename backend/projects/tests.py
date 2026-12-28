@@ -31,10 +31,7 @@ class ProjectApiTests(TestCase):
         stages = list(project.stages.all())
         self.assertEqual(len(stages), 8)
         self.assertEqual([stage.number for stage in stages], list(range(1, 9)))
-        self.assertEqual(stages[0].responsible_agent.slug, "project-manager")
-        self.assertEqual(stages[1].responsible_agent.slug, "architect")
-        self.assertEqual(stages[5].responsible_agent.slug, "developer")
-        self.assertEqual(stages[7].responsible_agent.slug, "release")
+        self.assertTrue(all(stage.responsible_agent is None for stage in stages))
 
     def test_project_creation_api_creates_project_and_eight_stages(self):
         response = self.client.post(
@@ -148,7 +145,10 @@ class ProjectApiTests(TestCase):
 
     def test_project_detail_returns_ordered_stages_and_responsible_agents(self):
         project = Project.objects.create(name="Agent Forge")
-        project.stages.filter(number=1).update(status=ProjectStage.Status.COMPLETED)
+        project.stages.filter(number=1).update(
+            status=ProjectStage.Status.COMPLETED,
+            responsible_agent=AgentProfile.objects.get(slug="project-manager"),
+        )
         project.stages.filter(number=2).update(status=ProjectStage.Status.IN_PROGRESS)
 
         response = self.client.get(reverse("project-detail", kwargs={"project_id": project.pk}))

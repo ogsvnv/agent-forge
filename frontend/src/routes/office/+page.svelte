@@ -9,6 +9,7 @@
     name: string;
     initials: string;
     role: string;
+    position_workflow_key: string | null;
     avatar_url: string;
     is_hired: boolean;
     is_on_vacation: boolean;
@@ -52,13 +53,12 @@
   const workingCount = $derived(agents.filter((agent) => agent.state === "working").length);
   const reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
   const idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
+  const officeHeight = $derived(
+    Math.max(600, 119 + Math.ceil(agents.length / 3) * 190 + 75)
+  );
 
   function agentById(id: AgentId): Agent | undefined {
     return agents.find((agent) => agent.id === id);
-  }
-
-  function getAgentState(id: AgentId): AgentState {
-    return agentById(id)?.state ?? "idle";
   }
 
   async function refreshOffice(): Promise<void> {
@@ -96,7 +96,8 @@
   }
 
   function selectAgent(id: AgentId): void {
-    if (id === "project-manager") {
+    const agent = agentById(id);
+    if (agent?.position_workflow_key === "project-manager") {
       void goto("/projects");
       return;
     }
@@ -243,13 +244,13 @@
     </div>
 
     <div class="map-viewport" aria-label="Интерактивный план офиса сверху">
-      <svg class="floor-svg" id="floor-svg" style={"transform: scale(" + zoom + ")"} viewBox="0 0 1000 600" role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и рабочие места">
+      <svg class="floor-svg" id="floor-svg" style={"transform: scale(" + zoom + ")"} viewBox={`0 0 1000 ${officeHeight}`} role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и рабочие места">
               <defs>
                 <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/></pattern>
                 <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/></filter>
               </defs>
-              <rect x="18" y="18" width="964" height="564" rx="18" fill="#f6f7f2" stroke="#d8dfd7" stroke-width="2"/>
-              <rect x="25" y="25" width="950" height="550" rx="13" fill="url(#floor-grid)"/>
+              <rect x="18" y="18" width="964" height={officeHeight - 36} rx="18" fill="#f6f7f2" stroke="#d8dfd7" stroke-width="2"/>
+              <rect x="25" y="25" width="950" height={officeHeight - 50} rx="13" fill="url(#floor-grid)"/>
 
               <!-- Переговорная -->
               <rect x="42" y="43" width="223" height="183" rx="10" fill="#eef2ec" stroke="#d7dfd6" stroke-width="1.5"/>
@@ -291,7 +292,7 @@
               <g transform="translate(218 510)"><circle cx="7" cy="0" r="7" fill="#9bb49a"/><path d="M7-3 1-14M7-3 14-15M7-3 20-7M7-3-3-9" stroke="#6e9b78" stroke-width="2"/><rect x="0" y="8" width="14" height="9" rx="3" fill="#c1a988"/></g>
 
               <!-- Основная инженерная зона -->
-              <rect x="288" y="43" width="672" height="510" rx="10" fill="#f8f9f5" stroke="#d7dfd6" stroke-width="1.5"/>
+              <rect x="288" y="43" width="672" height={officeHeight - 86} rx="10" fill="#f8f9f5" stroke="#d7dfd6" stroke-width="1.5"/>
               <text x="309" y="68" class="room-number">04 / ENGINEERING FLOOR</text>
               <text x="309" y="88" class="room-label">РАБОЧАЯ ЗОНА РАЗРАБОТКИ</text>
               <path d="M305 98H943" stroke="#e3e9e2" stroke-width="1" stroke-dasharray="3 5"/>
@@ -304,131 +305,44 @@
               <rect x="854" y="470" width="34" height="20" rx="5" fill="#eee8dd"/>
               <text x="871" y="484" fill="#8f806c" font-size="7" text-anchor="middle">LOUNGE</text>
 
-              <!-- Стол архитектора -->
-              <g class="station" class:state-working={getAgentState("architect") === "working"} class:state-review={getAgentState("architect") === "review"} class:state-idle={getAgentState("architect") === "idle"} class:selected={selectedAgentId === "architect"} class:is-hidden={!isVisible("architect")} data-agent="architect" data-state={getAgentState("architect")} tabindex="0" role="button" aria-label={"Рабочее место архитектора: " + (agentById("architect")?.name ?? "architect")} aria-pressed={selectedAgentId === "architect"} onclick={() => selectAgent("architect")} onkeydown={(event) => handleStationKeydown(event, "architect")}>
-                <rect class="desk-top" x="318" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="373" y="130" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="378" y="135" width="54" height="26" rx="2"/>
-                <path d="M383 143h17m-17 5h31m-31 5h23" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
-                <rect x="390" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="377" y="177" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="405" cy="214" r="17"/>
-                <circle class="avatar-ring" cx="405" cy="211" r="14"/>
-                <circle class="avatar-face" cx="405" cy="207" r="5"/>
-                <path class="avatar-body" d="M395 217q10-13 20 0v3h-20z"/>
-                <text class="avatar-initials" x="405" y="232">{agentById("architect")?.initials ?? "AR"}</text>
-                <circle class="station-dot" cx="480" cy="129" r="5"/>
-                <text class="station-name" x="405" y="246">{agentById("architect")?.name ?? "Architect"}</text>
-                <text class="station-role" x="405" y="260">{agentById("architect")?.role ?? "Архитектор"}</text>
-              </g>
-
-              <!-- Стол разработчика -->
-              <g class="station" class:state-working={getAgentState("developer") === "working"} class:state-review={getAgentState("developer") === "review"} class:state-idle={getAgentState("developer") === "idle"} class:selected={selectedAgentId === "developer"} class:is-hidden={!isVisible("developer")} data-agent="developer" data-state={getAgentState("developer")} tabindex="0" role="button" aria-label={"Рабочее место разработчика: " + (agentById("developer")?.name ?? "developer")} aria-pressed={selectedAgentId === "developer"} onclick={() => selectAgent("developer")} onkeydown={(event) => handleStationKeydown(event, "developer")}>
-                <rect class="desk-top" x="513" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="568" y="130" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="573" y="135" width="54" height="26" rx="2"/>
-                <path d="M578 142h15m-15 5h34m-34 5h25m-25 5h17" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
-                <rect x="585" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="572" y="177" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="600" cy="214" r="17"/>
-                <circle class="avatar-ring" cx="600" cy="211" r="14"/>
-                <circle class="avatar-face" cx="600" cy="207" r="5"/>
-                <path class="avatar-body" d="M590 217q10-13 20 0v3h-20z" fill="#7765a8"/>
-                <text class="avatar-initials" x="600" y="232">{agentById("developer")?.initials ?? "DV"}</text>
-                <circle class="station-dot" cx="675" cy="129" r="5"/>
-                <text class="station-name" x="600" y="246">{agentById("developer")?.name ?? "Developer"}</text>
-                <text class="station-role" x="600" y="260">{agentById("developer")?.role ?? "Python-разработчик"}</text>
-              </g>
-
-              <!-- Стол ревьюера -->
-              <g class="station" class:state-working={getAgentState("reviewer") === "working"} class:state-review={getAgentState("reviewer") === "review"} class:state-idle={getAgentState("reviewer") === "idle"} class:selected={selectedAgentId === "reviewer"} class:is-hidden={!isVisible("reviewer")} data-agent="reviewer" data-state={getAgentState("reviewer")} tabindex="0" role="button" aria-label={"Рабочее место ревьюера: " + (agentById("reviewer")?.name ?? "reviewer")} aria-pressed={selectedAgentId === "reviewer"} onclick={() => selectAgent("reviewer")} onkeydown={(event) => handleStationKeydown(event, "reviewer")}>
-                <rect class="desk-top" x="708" y="119" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="763" y="130" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="768" y="135" width="54" height="26" rx="2" fill="#dfc89e"/>
-                <path d="M773 142h32m-32 5h21m-21 5h34m-34 5h24" stroke="#fff4df" stroke-width="2" stroke-linecap="round"/>
-                <rect x="780" y="168" width="30" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="767" y="177" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="795" cy="214" r="17"/>
-                <circle class="avatar-ring" cx="795" cy="211" r="14"/>
-                <circle class="avatar-face" cx="795" cy="207" r="5"/>
-                <path class="avatar-body" d="M785 217q10-13 20 0v3h-20z" fill="#ae844d"/>
-                <text class="avatar-initials" x="795" y="232">{agentById("reviewer")?.initials ?? "RV"}</text>
-                <circle class="station-dot" cx="870" cy="129" r="5"/>
-                <text class="station-name" x="795" y="246">{agentById("reviewer")?.name ?? "Reviewer"}</text>
-                <text class="station-role" x="795" y="260">{agentById("reviewer")?.role ?? "Code Reviewer"}</text>
-              </g>
-
-              <!-- Рабочее место директора -->
-              <g class="station" class:state-working={getAgentState("director") === "working"} class:state-review={getAgentState("director") === "review"} class:state-idle={getAgentState("director") === "idle"} class:selected={selectedAgentId === "director"} class:is-hidden={!isVisible("director")} data-agent="director" data-state={getAgentState("director")} tabindex="0" role="button" aria-label="Открыть профиль директора или список сотрудников" aria-pressed={selectedAgentId === "director"} onclick={() => selectAgent("director")} onkeydown={(event) => handleStationKeydown(event, "director")}>
-                <rect class="desk-top" x="300" y="316" width="96" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="323" y="327" width="50" height="32" rx="4"/>
-                <rect class="monitor-screen" x="327" y="331" width="42" height="22" rx="2" fill="#c7d8c8"/>
-                <path d="M332 338h30m-30 5h22" stroke="#edf5ed" stroke-width="2" stroke-linecap="round"/>
-                <rect x="339" y="360" width="18" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="327" y="370" width="42" height="7" rx="3"/>
-                <circle class="chair" cx="348" cy="411" r="15"/>
-                <circle class="avatar-ring" cx="348" cy="408" r="13"/>
-                <circle class="avatar-face" cx="348" cy="404" r="5"/>
-                <path class="avatar-body" d="M338 414q10-13 20 0v3h-20z" fill="#52765a"/>
-                <text class="avatar-initials" x="348" y="429">{agentById("director")?.initials ?? "ДИ"}</text>
-                <circle class="station-dot" cx="383" cy="326" r="5"/>
-                <text class="station-name" x="348" y="443">{agentById("director")?.name ?? "Директор"}</text>
-                <text class="station-role" x="348" y="457">{agentById("director")?.role ?? "Директор компании"}</text>
-              </g>
-
-              <!-- Стол тестировщика -->
-              <g class="station" class:state-working={getAgentState("tester") === "working"} class:state-review={getAgentState("tester") === "review"} class:state-idle={getAgentState("tester") === "idle"} class:selected={selectedAgentId === "tester"} class:is-hidden={!isVisible("tester")} data-agent="tester" data-state={getAgentState("tester")} tabindex="0" role="button" aria-label={"Рабочее место тестировщика: " + (agentById("tester")?.name ?? "tester")} aria-pressed={selectedAgentId === "tester"} onclick={() => selectAgent("tester")} onkeydown={(event) => handleStationKeydown(event, "tester")}>
-                <rect class="desk-top" x="410" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="465" y="327" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="470" y="332" width="54" height="26" rx="2" fill="#b5c5df"/>
-                <path d="M475 339h32m-32 5h25m-25 5h34m-34 5h18" stroke="#eff4fb" stroke-width="2" stroke-linecap="round"/>
-                <rect x="482" y="365" width="30" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="469" y="374" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="497" cy="411" r="17"/>
-                <circle class="avatar-ring" cx="497" cy="408" r="14"/>
-                <circle class="avatar-face" cx="497" cy="404" r="5"/>
-                <path class="avatar-body" d="M487 414q10-13 20 0v3h-20z" fill="#5b7ea9"/>
-                <text class="avatar-initials" x="497" y="429">{agentById("tester")?.initials ?? "QA"}</text>
-                <circle class="station-dot" cx="572" cy="326" r="5"/>
-                <text class="station-name" x="497" y="443">{agentById("tester")?.name ?? "QA Engineer"}</text>
-                <text class="station-role" x="497" y="457">{agentById("tester")?.role ?? "Тестировщик"}</text>
-              </g>
-
-              <!-- Стол менеджера релизов -->
-              <g class="station" class:state-working={getAgentState("release") === "working"} class:state-review={getAgentState("release") === "review"} class:state-idle={getAgentState("release") === "idle"} class:selected={selectedAgentId === "release"} class:is-hidden={!isVisible("release")} data-agent="release" data-state={getAgentState("release")} tabindex="0" role="button" aria-label={"Рабочее место координатора: " + (agentById("release")?.name ?? "release")} aria-pressed={selectedAgentId === "release"} onclick={() => selectAgent("release")} onkeydown={(event) => handleStationKeydown(event, "release")}>
-                <rect class="desk-top" x="605" y="316" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="660" y="327" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="665" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
-                <path d="M670 339h42m-42 5h28m-28 5h36" stroke="#f8faf8" stroke-width="2" stroke-linecap="round"/>
-                <rect x="672" y="365" width="40" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="664" y="374" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="692" cy="411" r="17"/>
-                <circle class="avatar-ring" cx="692" cy="408" r="14"/>
-                <circle class="avatar-face" cx="692" cy="404" r="5"/>
-                <path class="avatar-body" d="M682 414q10-13 20 0v3h-20z" fill="#927e64"/>
-                <text class="avatar-initials" x="692" y="429">{agentById("release")?.initials ?? "RM"}</text>
-                <circle class="station-dot" cx="767" cy="326" r="5"/>
-                <text class="station-name" x="692" y="443">{agentById("release")?.name ?? "Release Manager"}</text>
-                <text class="station-role" x="692" y="457">{agentById("release")?.role ?? "Координатор релизов"}</text>
-              </g>
-
-              <!-- Рабочее место Project Manager -->
-              <g class="station" class:state-working={getAgentState("project-manager") === "working"} class:state-review={getAgentState("project-manager") === "review"} class:state-idle={getAgentState("project-manager") === "idle"} class:selected={selectedAgentId === "project-manager"} class:is-hidden={!isVisible("project-manager")} data-agent="project-manager" data-state={getAgentState("project-manager")} tabindex="0" role="button" aria-label="Открыть проекты Project Manager" aria-pressed={selectedAgentId === "project-manager"} onclick={() => selectAgent("project-manager")} onkeydown={(event) => handleStationKeydown(event, "project-manager")}>
-                <rect class="desk-top" x="796" y="316" width="148" height="78" rx="9" filter="url(#desk-shadow)"/>
-                <rect class="monitor" x="838" y="327" width="64" height="37" rx="4"/>
-                <rect class="monitor-screen" x="843" y="332" width="54" height="26" rx="2" fill="#d8ded9"/>
-                <path d="M848 339h42m-42 5h28m-28 5h36" stroke="#f8faf8" stroke-width="2" stroke-linecap="round"/>
-                <rect x="847" y="365" width="46" height="3" rx="1.5" fill="#c2cec4"/>
-                <rect class="keyboard" x="842" y="374" width="56" height="8" rx="3"/>
-                <circle class="chair" cx="870" cy="411" r="17"/>
-                <circle class="avatar-ring" cx="870" cy="408" r="14"/>
-                <circle class="avatar-face" cx="870" cy="404" r="5"/>
-                <path class="avatar-body" d="M860 414q10-13 20 0v3h-20z" fill="#52765a"/>
-                <text class="avatar-initials" x="870" y="429">{agentById("project-manager")?.initials ?? "PM"}</text>
-                <circle class="station-dot" cx="930" cy="326" r="5"/>
-                <text class="station-name" x="870" y="443">{agentById("project-manager")?.name ?? "Project Manager"}</text>
-                <text class="station-role" x="870" y="457">{agentById("project-manager")?.role ?? "Менеджер проектов"}</text>
-              </g>
+              {#each agents as agent, index (agent.id)}
+                <g
+                  class="station"
+                  class:state-working={agent.state === "working"}
+                  class:state-review={agent.state === "review"}
+                  class:state-idle={agent.state === "idle"}
+                  class:selected={selectedAgentId === agent.id}
+                  class:is-hidden={!isVisible(agent.id)}
+                  data-agent={agent.id}
+                  data-state={agent.state}
+                  transform={`translate(${318 + (index % 3) * 195} ${119 + Math.floor(index / 3) * 190})`}
+                  tabindex="0"
+                  role="button"
+                  aria-label={`Рабочее место ${agent.role}: ${agent.name}`}
+                  aria-pressed={selectedAgentId === agent.id}
+                  onclick={() => selectAgent(agent.id)}
+                  onkeydown={(event) => handleStationKeydown(event, agent.id)}
+                >
+                  <rect class="desk-top" x="0" y="0" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
+                  <rect class="monitor" x="55" y="11" width="64" height="37" rx="4"/>
+                  <rect class="monitor-screen" x="60" y="16" width="54" height="26" rx="2"/>
+                  <path d="M65 24h40m-40 6h31m-31 6h35" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
+                  <rect x="72" y="49" width="30" height="3" rx="1.5" fill="#c2cec4"/>
+                  <rect class="keyboard" x="59" y="58" width="56" height="8" rx="3"/>
+                  <circle class="chair" cx="87" cy="95" r="17"/>
+                  <circle class="avatar-ring" cx="87" cy="92" r="14"/>
+                  {#if agent.avatar_url}
+                    <image href={agent.avatar_url} x="73" y="78" width="28" height="28" preserveAspectRatio="xMidYMid slice"/>
+                  {:else}
+                    <circle class="avatar-face" cx="87" cy="88" r="5"/>
+                    <path class="avatar-body" d="M77 98q10-13 20 0v3H77z"/>
+                    <text class="avatar-initials" x="87" y="114">{agent.initials}</text>
+                  {/if}
+                  <circle class="station-dot" cx="162" cy="10" r="5"/>
+                  <text class="station-name" x="87" y="130">{agent.name}</text>
+                  <text class="station-role" x="87" y="144">{agent.role}</text>
+                </g>
+              {/each}
             </svg>
     </div>
 

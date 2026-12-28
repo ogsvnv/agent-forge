@@ -3,7 +3,7 @@
 from http import HTTPStatus
 from unittest.mock import patch
 
-from agents.models import AgentProfile
+from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
@@ -30,32 +30,32 @@ class OfficeApiTests(TestCase):
         )
         self.client.force_login(user)
 
-    def test_office_returns_seeded_employee_profiles_as_idle(self):
+    def test_office_shows_only_director_until_employees_are_hired(self):
         response = self.client.get(reverse("office-summary"))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()
-        self.assertEqual(payload["counts"]["total"], 7)
+        self.assertEqual(payload["counts"]["total"], 1)
         self.assertEqual(payload["counts"]["working"], 0)
         self.assertEqual(payload["counts"]["review"], 0)
-        self.assertEqual(
-            {agent["id"] for agent in payload["agents"]},
-            {
-                "director",
-                "project-manager",
-                "architect",
-                "developer",
-                "reviewer",
-                "tester",
-                "release",
-            },
-        )
-        director = next(agent for agent in payload["agents"] if agent["id"] == "director")
+        self.assertEqual({agent["id"] for agent in payload["agents"]}, {"director"})
+        director = payload["agents"][0]
         self.assertEqual(director["name"], "Директор")
         self.assertEqual(payload["events"], [])
 
+    def _hire_employee(self, slug, workflow_key):
+        position = AgentPosition.objects.get(workflow_key=workflow_key)
+        return AgentProfile.objects.create(
+            slug=slug,
+            name=f"Сотрудник {slug}",
+            initials="СО",
+            role=position.name,
+            position=position,
+            is_hired=True,
+        )
+
     def test_office_reflects_active_workflow_step(self):
-        agent = AgentProfile.objects.get(slug="developer")
+        agent = self._hire_employee("office-developer", "developer")
         run = WorkflowRun.objects.create(title="Подключить live office")
         step = WorkflowStep.objects.create(
             run=run,
@@ -73,27 +73,29 @@ class OfficeApiTests(TestCase):
         )
 
         payload = self.client.get(reverse("office-summary")).json()
-        developer = next(item for item in payload["agents"] if item["id"] == "developer")
+        developer = next(item for item in payload["agents"] if item["id"] == "office-developer")
         self.assertEqual(developer["state"], "working")
         self.assertEqual(developer["status"], "В работе")
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
         self.assertEqual(payload["counts"]["working"], 1)
 
     def test_office_shows_vacation_status_for_idle_employee(self):
-        agent = AgentProfile.objects.get(slug="developer")
+        agent = self._hire_employee("office-vacation", "developer")
         agent.is_on_vacation = True
         agent.save(update_fields=("is_on_vacation",))
 
         response = self.client.get(reverse("office-summary"))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
-        developer = next(item for item in response.json()["agents"] if item["id"] == "developer")
+        developer = next(
+            item for item in response.json()["agents"] if item["id"] == "office-vacation"
+        )
         self.assertTrue(developer["is_on_vacation"])
         self.assertEqual(developer["status"], "В отпуске")
         self.assertEqual(developer["task"], "Новые задания не назначаются.")
 
     def test_office_chat_returns_event_author_message_and_workflow_context(self):
-        agent = AgentProfile.objects.get(slug="architect")
+        agent = self._hire_employee("office-architect", "architect")
         run = WorkflowRun.objects.create(title="Подготовить архитектуру Agent Forge")
         step = WorkflowStep.objects.create(
             run=run,
@@ -114,7 +116,7 @@ class OfficeApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         message = response.json()["events"][0]
         self.assertEqual(message["id"], str(event.pk))
-        self.assertEqual(message["agent"], "Architect")
+        self.assertEqual(message["agent"], agent.name)
         self.assertEqual(message["role"], agent.role)
         self.assertEqual(
             message["message"],
@@ -261,6 +263,9 @@ class ProjectWorkflowOrchestrationTests(TestCase):
     """Verify DSH dispatch, result handoff, and persisted project metadata."""
 
     def setUp(self):
+        AgentProfile.objects.filter(slug__in=[step.agent_slug for step in PROJECT_PIPELINE]).update(
+            is_hired=True
+        )
         self.project = Project.objects.create(
             name="Agent Forge automation",
             description="Build an AI development company.",
@@ -295,6 +300,35 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             },
             external_id=f"pipeline:{step.pk}:completed",
         )
+
+    def test_project_waits_when_required_position_has_no_hired_employee(self):
+        AgentProfile.objects.filter(slug="project-manager").update(is_hired=False)
+
+        self.assertEqual(self._dispatch_one(), 0)
+        self.assertFalse(self.run.steps.exists())
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
+        stage = self.project.stages.get(number=1)
+        self.assertEqual(stage.status, ProjectStage.Status.BLOCKED)
+        self.assertIn("Не нанят сотрудник", stage.last_message)
+
+    def test_pipeline_uses_hired_employee_with_matching_position(self):
+        template = AgentProfile.objects.get(slug="project-manager")
+        template.is_hired = False
+        template.save(update_fields=("is_hired",))
+        position = template.position
+        hired = AgentProfile.objects.create(
+            slug="real-project-manager",
+            name="Анна Менеджер",
+            initials="АМ",
+            role=position.name,
+            position=position,
+            is_hired=True,
+            sort_order=1,
+        )
+
+        self.assertEqual(self._dispatch_one(), 1)
+        self.assertEqual(self.run.steps.get(key="intake").agent, hired)
 
     def test_project_waits_when_next_employee_is_on_vacation_and_resumes_after_return(self):
         project_manager = AgentProfile.objects.get(slug="project-manager")
