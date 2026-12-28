@@ -54,18 +54,18 @@
   const reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
   const idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
   const officeHeight = $derived(
-    Math.max(600, 126 + Math.ceil(agents.length / 3) * 205 + 70)
+    Math.max(600, 88 + Math.ceil(agents.length / 3) * 240 + 70)
   );
 
   function stationX(index: number): number {
     const rowStart = Math.floor(index / 3) * 3;
     const rowSize = Math.min(3, agents.length - rowStart);
-    const rowWidth = rowSize * 220 + (rowSize - 1) * 68;
-    return (1000 - rowWidth) / 2 + (index % 3) * 288;
+    const rowWidth = rowSize * 260 + (rowSize - 1) * 58;
+    return (1000 - rowWidth) / 2 + (index % 3) * 318;
   }
 
   function stationY(index: number): number {
-    return 120 + Math.floor(index / 3) * 205;
+    return 88 + Math.floor(index / 3) * 240;
   }
 
   function agentById(id: AgentId): Agent | undefined {
@@ -289,9 +289,6 @@
           rx="13"
           fill="url(#floor-grid)"
         />
-        <text x="52" y="62" class="room-number">AGENT FORGE / OPEN OFFICE</text>
-        <text x="52" y="84" class="room-label">ОБЩЕЕ РАБОЧЕЕ ПРОСТРАНСТВО</text>
-        <path d="M45 100H955" stroke="#e3e9e2" stroke-width="1" stroke-dasharray="3 5"/>
 
         {#each agents as agent, index (agent.id)}
           <g
@@ -315,44 +312,34 @@
               class="desk-top"
               x="0"
               y="0"
-              width="220"
-              height="78"
+              width="260"
+              height="90"
               rx="10"
               filter="url(#desk-shadow)"
             />
-            <rect class="monitor" x="76" y="11" width="68" height="40" rx="4"/>
-            <rect class="monitor-screen" x="81" y="16" width="58" height="29" rx="2"/>
-            <path
-              d="M87 24h38m-38 7h29m-29 7h34"
-              stroke="#e7f0e8"
-              stroke-width="2"
-              stroke-linecap="round"
-            />
-            <rect x="93" y="52" width="34" height="3" rx="1.5" fill="#c2cec4"/>
-            <rect class="keyboard" x="82" y="61" width="56" height="8" rx="3"/>
-            <circle class="chair" cx="110" cy="111" r="27"/>
+            <circle class="chair" cx="130" cy="132" r="34"/>
             {#if agent.avatar_url}
               <clipPath id={"avatar-clip-" + agent.id}>
-                <circle cx="110" cy="111" r="23"/>
+                <circle cx="130" cy="132" r="29"/>
               </clipPath>
               <image
                 href={agent.avatar_url}
-                x="87"
-                y="88"
-                width="46"
-                height="46"
+                x="101"
+                y="103"
+                width="58"
+                height="58"
                 clip-path={"url(#avatar-clip-" + agent.id + ")"}
                 preserveAspectRatio="xMidYMid slice"
               />
-              <circle class="avatar-outline" cx="110" cy="111" r="23"/>
+              <circle class="avatar-outline" cx="130" cy="132" r="29"/>
             {:else}
-              <circle class="avatar-placeholder" cx="110" cy="111" r="23"/>
-              <text class="avatar-initials" x="110" y="116">{agent.initials}</text>
+              <circle class="avatar-placeholder" cx="130" cy="132" r="29"/>
+              <text class="avatar-initials" x="130" y="138">{agent.initials}</text>
             {/if}
-            <circle class="station-dot" cx="204" cy="12" r="6"/>
-            <text class="station-name" x="110" y="153">{agent.name}</text>
-            <text class="station-role" x="110" y="170">{agent.role}</text>
-            <text class="station-status" x="110" y="185">{agent.status}</text>
+            <circle class="station-dot" cx="242" cy="12" r="7"/>
+            <text class="station-name" x="130" y="181">{agent.name}</text>
+            <text class="station-role" x="130" y="201">{agent.role}</text>
+            <text class="station-status" x="130" y="219">{agent.status}</text>
           </g>
         {/each}
       </svg>
@@ -504,24 +491,19 @@
 
   .map-viewport { overflow: auto; padding: 11px; background: #fafbf9; }
   .floor-svg { display: block; width: 100%; min-width: 660px; height: auto; transform-origin: top center; transition: transform .18s ease; }
-  .room-label { fill: #9aa59d; font-size: 10px; font-weight: 750; letter-spacing: 1.5px; }
-  .room-number { fill: #b1bab3; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
   .station { cursor: pointer; transition: opacity .18s ease; }
   .station:hover .desk-top, .station.selected .desk-top { stroke: #67a47e; stroke-width: 2.4; }
   .station.selected .avatar-ring { stroke: #27765a; stroke-width: 3; }
   .station.is-hidden, .team-row.is-hidden { opacity: .14; pointer-events: none; }
   .desk-top { fill: #fff; stroke: #dbe2dc; stroke-width: 1.4; }
-  .monitor { fill: #e4ebe6; stroke: #cdd8d0; stroke-width: 1; }
-  .monitor-screen { fill: #9eb9a6; }
-  .keyboard { fill: #eff2ee; stroke: #dce2dc; stroke-width: .8; }
-  .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1; }
-  .avatar-placeholder { fill: #477d60; stroke: #fff; stroke-width: 2; }
-  .avatar-outline { fill: none; stroke: #fff; stroke-width: 2; pointer-events: none; }
-  .avatar-initials { fill: #fff; font-size: 14px; font-weight: 800; text-anchor: middle; }
-  .station-name { fill: #34443a; font-size: 10px; font-weight: 750; text-anchor: middle; }
-  .station-role { fill: #89958d; font-size: 8px; text-anchor: middle; }
-  .station-status { fill: #89958d; font-size: 8px; font-weight: 650; text-anchor: middle; }
-  .station-dot { stroke: #fff; stroke-width: 2; }
+  .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1.2; }
+  .avatar-placeholder { fill: #477d60; stroke: #fff; stroke-width: 2.5; }
+  .avatar-outline { fill: none; stroke: #fff; stroke-width: 2.5; pointer-events: none; }
+  .avatar-initials { fill: #fff; font-size: 16px; font-weight: 800; text-anchor: middle; }
+  .station-name { fill: #34443a; font-size: 12px; font-weight: 750; text-anchor: middle; }
+  .station-role { fill: #89958d; font-size: 9px; text-anchor: middle; }
+  .station-status { fill: #89958d; font-size: 9px; font-weight: 650; text-anchor: middle; }
+  .station-dot { stroke: #fff; stroke-width: 2.5; }
   .state-working .station-dot { fill: #58a879; }
   .state-review .station-dot { fill: #d7a34e; }
   .state-idle .station-dot { fill: #aab4ad; }
@@ -588,6 +570,72 @@
   .connection-notice { margin-top: 15px; padding: 12px 15px; border: 1px solid #dcebdd; border-radius: 9px; color: #52765a; background: #f2f8f1; font-size: 11px; line-height: 1.55; }
   .connection-notice.disconnected { border-color: #eee4cb; color: #8a7652; background: #fbf7ec; }
   .empty-events { margin: 0; padding: 20px 8px; color: #98a39b; font-size: 10px; line-height: 1.6; text-align: center; }
+
+
+  @media (min-width: 1200px) {
+    :global(.page-content.office-page-content) {
+      max-width: none;
+      padding: 30px clamp(28px, 2.4vw, 54px) 50px;
+    }
+
+    .page-heading { margin-bottom: 29px; }
+    .page-heading h1 { font-size: clamp(32px, 2.4vw, 42px); }
+    .page-heading p { font-size: 15px; }
+
+    .office-stats { gap: 16px; margin-bottom: 18px; }
+    .stat-card { min-height: 112px; padding: 19px 22px; }
+    .stat-card span { font-size: 12px; }
+    .stat-card strong { font-size: 28px; }
+    .stat-card small { font-size: 11px; }
+
+    .office-layout {
+      grid-template-columns: minmax(0, 2.3fr) minmax(360px, 1fr);
+      gap: 20px;
+    }
+
+    .panel-heading { min-height: 89px; padding: 19px 23px; }
+    .panel-heading h2 { font-size: 17px; }
+    .panel-heading p { font-size: 12px; }
+    .filterbar { gap: 9px; padding: 13px 22px; }
+    .filter-label { font-size: 10px; }
+    .filterbar button { padding: 8px 12px; font-size: 11px; }
+
+    .map-viewport { padding: 16px; }
+    .floor-svg { min-width: 0; }
+    .map-footer { padding: 16px 22px; }
+    .legend { gap: 16px; }
+    .legend span, .map-hint { font-size: 11px; }
+
+    .office-side { gap: 20px; }
+    .team-heading { min-height: 82px; }
+    .team-count { width: 34px; height: 32px; font-size: 12px; }
+    .team-list { padding: 0 14px 12px; }
+    .team-row { gap: 12px; padding: 12px 10px; }
+    .team-avatar { width: 44px; height: 44px; border-radius: 12px; font-size: 12px; }
+    .team-info strong { font-size: 12px; }
+    .team-info small { font-size: 11px; }
+    .status-label { font-size: 10px; }
+
+    .details { margin: 7px 18px 18px; padding: 18px; }
+    .details-kicker { font-size: 9px; }
+    .details h3 { font-size: 17px; }
+    .details-role { font-size: 11px; }
+    .details-task strong { font-size: 11px; }
+    .details-task p { font-size: 12px; }
+
+    .chat-heading { min-height: 80px; }
+    .chat-live { font-size: 9px; }
+    .chat-history { max-height: 580px; gap: 13px; padding: 17px; }
+    .chat-message { padding: 14px 15px; }
+    .chat-author strong { font-size: 12px; }
+    .chat-author small, .chat-message time { font-size: 9px; }
+    .chat-message > p { font-size: 12px; }
+    .chat-context { gap: 7px; }
+    .chat-context span { padding: 5px 7px; font-size: 9px; }
+
+    .connection-notice { padding: 14px 17px; font-size: 12px; }
+    .empty-events { padding: 24px 10px; font-size: 12px; }
+  }
 
   @media (max-width: 1120px) {
     .office-layout { grid-template-columns: minmax(0, 1.4fr) minmax(260px, .9fr); }
