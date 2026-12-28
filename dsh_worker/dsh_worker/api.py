@@ -116,7 +116,6 @@ class WorkerApiClient:
             {"schema_version": "1.0", "worker_id": worker_id},
         )
 
-
     def cleanup_candidates(self) -> list[str]:
         """Fetch workspace IDs explicitly approved for cleanup by Django."""
         response = self._post("cleanup/candidates/", {"schema_version": "1.0"})

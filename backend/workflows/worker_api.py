@@ -187,7 +187,7 @@ def worker_heartbeat(request, step_id):
 @dsh_worker_required
 def worker_cleanup_candidates(request):
     """Return terminal workflow steps whose workspace retention has expired."""
-    payload, error = _read_json(request)
+    _, error = _read_json(request)
     if error:
         return error
 

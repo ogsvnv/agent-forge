@@ -4,8 +4,8 @@ import fcntl
 import json
 import logging
 import os
-import socket
 import shutil
+import socket
 import tempfile
 import threading
 import uuid
@@ -319,7 +319,6 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         heartbeat_stop.set()
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=1)
-
 
 
 def _remove_workspace_path(path: Path, expected_parent: Path) -> None:

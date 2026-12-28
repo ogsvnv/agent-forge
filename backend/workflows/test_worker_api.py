@@ -256,13 +256,12 @@ class DshWorkerApiTests(TestCase):
         self.assertEqual(invalid_version.status_code, HTTPStatus.BAD_REQUEST)
         self.assertEqual(invalid_event.status_code, HTTPStatus.BAD_REQUEST)
 
-
     def test_cleanup_candidates_include_only_expired_terminal_steps(self):
         old = timezone.now() - timedelta(days=8)
         recent = timezone.now() - timedelta(days=2)
         succeeded = WorkflowStep.objects.create(
             run=self.run,
-            agent=AgentProfile.objects.get(slug="qa"),
+            agent=self.step.agent,
             key="old-success",
             title="Old successful step",
             status=WorkflowStep.Status.SUCCEEDED,
@@ -270,7 +269,7 @@ class DshWorkerApiTests(TestCase):
         )
         cancelled = WorkflowStep.objects.create(
             run=WorkflowRun.objects.create(title="Cancelled run"),
-            agent=AgentProfile.objects.get(slug="designer"),
+            agent=self.step.agent,
             key="old-cancelled",
             title="Old cancelled step",
             status=WorkflowStep.Status.CANCELLED,
