@@ -746,14 +746,6 @@
       font-size: 13px;
     }
 
-    .room-label {
-      font-size: 11px;
-    }
-
-    .room-number {
-      font-size: 9px;
-    }
-
     .avatar-initials {
       font-size: 16px;
     }
