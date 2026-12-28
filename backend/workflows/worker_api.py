@@ -251,22 +251,23 @@ def worker_cleanup_complete(request):
     now = timezone.now()
     completed_cutoff = now - timedelta(days=settings.DSH_WORKSPACE_RETENTION_DAYS)
     cancelled_cutoff = now - timedelta(days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS)
-    eligible_steps = (
-        Q(
-            status__in=(
-                WorkflowStep.Status.SUCCEEDED,
-                WorkflowStep.Status.FAILED,
-            ),
-            finished_at__lte=completed_cutoff,
-        )
-        | Q(
-            status=WorkflowStep.Status.CANCELLED,
-            finished_at__lte=cancelled_cutoff,
-        )
+    eligible_steps = Q(
+        status__in=(
+            WorkflowStep.Status.SUCCEEDED,
+            WorkflowStep.Status.FAILED,
+        ),
+        finished_at__lte=completed_cutoff,
+    ) | Q(
+        status=WorkflowStep.Status.CANCELLED,
+        finished_at__lte=cancelled_cutoff,
     )
-    updated = WorkflowStep.objects.filter(
-        pk__in=step_ids,
-        workspace_cleaned_at__isnull=True,
-    ).filter(eligible_steps).update(workspace_cleaned_at=now, updated_at=now)
+    updated = (
+        WorkflowStep.objects.filter(
+            pk__in=step_ids,
+            workspace_cleaned_at__isnull=True,
+        )
+        .filter(eligible_steps)
+        .update(workspace_cleaned_at=now, updated_at=now)
+    )
 
     return JsonResponse({"schema_version": "1.0", "updated": updated})
