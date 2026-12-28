@@ -9,8 +9,8 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
-
-from celery.exceptions import SoftTimeLimitExceeded
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from deepseek_harness import DeepSeekHarness
 
 from dsh_worker.celery import app
@@ -44,6 +44,120 @@ def validate_repository_url(repository_url: str) -> str:
     return repository_url
 
 
+GITHUB_API_URL = "https://api.github.com"
+
+
+class GitHubApiError(RuntimeError):
+    """A sanitized GitHub API error without request credentials."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        self.status_code = status_code
+        super().__init__(f"GitHub API error ({status_code}): {message}")
+
+
+def _github_api_request(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Call the GitHub API using the repository-creation token."""
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError(
+            "GITHUB_TOKEN не настроен: Project Manager не может создать репозиторий."
+        )
+
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = Request(
+        f"{GITHUB_API_URL}{path}",
+        data=body,
+        method=method,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        try:
+            details = json.loads(error.read().decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            details = {}
+        message = details.get("message", "GitHub отклонил запрос.")
+        raise GitHubApiError(error.code, str(message)) from error
+    except URLError as error:
+        raise RuntimeError(f"Не удалось подключиться к GitHub API: {error.reason}") from error
+
+    if not isinstance(result, dict):
+        raise RuntimeError("GitHub API вернул неожиданный формат ответа.")
+    return result
+
+
+def _create_github_repository(
+    project_id: str,
+    project_name: str,
+    project_description: str = "",
+) -> dict[str, Any]:
+    """Create or safely recover the private, README-initialized project repository."""
+    if not project_id or not project_name.strip():
+        raise ValueError("Для создания репозитория нужны project_id и project_name.")
+
+    owner_data = _github_api_request("GET", "/user")
+    owner = owner_data.get("login")
+    if not isinstance(owner, str) or not owner:
+        raise RuntimeError("GitHub API не вернул владельца аккаунта.")
+
+    base_name = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-")[:80].rstrip("-")
+    project_suffix = re.sub(r"[^a-zA-Z0-9]", "", project_id)[:8].lower()
+    if not base_name:
+        base_name = f"agent-forge-{project_suffix}"
+    candidates = (base_name, f"{base_name}-{project_suffix}")
+    marker = f"Agent Forge project: {project_id}"
+    description = f"{marker} | {project_description}".strip(" |")[:350]
+
+    for repository_name in candidates:
+        try:
+            repository = _github_api_request(
+                "POST",
+                "/user/repos",
+                {
+                    "name": repository_name,
+                    "description": description,
+                    "private": True,
+                    "auto_init": True,
+                },
+            )
+        except GitHubApiError as error:
+            if error.status_code != 422:
+                raise
+            try:
+                existing = _github_api_request("GET", f"/repos/{owner}/{repository_name}")
+            except GitHubApiError as lookup_error:
+                if lookup_error.status_code == 404:
+                    continue
+                raise
+            if marker in str(existing.get("description", "")):
+                repository = existing
+            else:
+                continue
+
+        if all(
+            isinstance(repository.get(field), str) and repository[field]
+            for field in ("ssh_url", "html_url", "default_branch")
+        ):
+            return repository
+        raise RuntimeError("GitHub создал репозиторий, но не вернул URL или основную ветку.")
+
+    raise RuntimeError(
+        "Не удалось создать репозиторий: имя занято другим проектом. "
+        "Переименуйте проект или задайте GitHub Repository вручную."
+    )
+
+
 def _git(*args: str, cwd: Path | None = None) -> str:
     result = subprocess.run(
         ["git", *args],
@@ -63,7 +177,12 @@ def _read_state(state_file: Path) -> dict[str, Any]:
         state = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Cannot read workflow recovery state: {state_file}") from exc
-    if not isinstance(state, dict) or state.get("status") not in {"running", "completed", "pushed"}:
+    if not isinstance(state, dict) or state.get("status") not in {
+        "repository_created",
+        "running",
+        "completed",
+        "pushed",
+    }:
         raise RuntimeError(f"Unsupported workflow recovery state in {state_file}")
     return state
 
@@ -180,18 +299,23 @@ def _run_dsh(  # noqa: PLR0913
         harness_options["reasoning_effort"] = reasoning_effort
 
     permission_mode = _get_dsh_permission_mode()
-    with DeepSeekHarness(**harness_options) as harness:
-        if resume:
-            session = harness.resume_session(
-                session_id,
-                {"permission_mode": permission_mode},
-            )
-            result = session.run(
-                "Inspect the existing changes and session history, then finish only remaining "
-                "parts of the original task. Do not repeat completed actions."
-            )
-        else:
-            result = harness.run(prompt, session_id=session_id)
+    github_token = os.environ.pop("GITHUB_TOKEN", None)
+    try:
+        with DeepSeekHarness(**harness_options) as harness:
+            if resume:
+                session = harness.resume_session(
+                    session_id,
+                    {"permission_mode": permission_mode},
+                )
+                result = session.run(
+                    "Inspect the existing changes and session history, then finish only remaining "
+                    "parts of the original task. Do not repeat completed actions."
+                )
+            else:
+                result = harness.run(prompt, session_id=session_id)
+    finally:
+        if github_token is not None:
+            os.environ["GITHUB_TOKEN"] = github_token
 
     if result.finish_reason != "completed":
         reason = result.finish_reason or "missing finish reason"
@@ -245,6 +369,10 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
     base_url: str | None = None,
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
+    create_repository: bool = False,
+    project_id: str = "",
+    project_name: str = "",
+    project_description: str = "",
 ) -> dict[str, str]:
     """Clone or resume a workflow workspace, run DSH, and push its task branch."""
     step_uuid = uuid.UUID(step_id)
@@ -259,13 +387,16 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
     lock_path = workspace_root / f".{step_uuid}.lock"
 
     try:
-        repository_url = validate_repository_url(repository_url)
         if not re.fullmatch(r"[A-Za-z0-9._/-]+", base_branch) or base_branch.startswith("-"):
             raise ValueError("Invalid base_branch")
         if not prompt.strip():
             raise ValueError("prompt must not be empty")
         if not os.environ.get("SSH_AUTH_SOCK"):
             raise RuntimeError("GitHub SSH authentication is not configured")
+        if create_repository and (repository_url or not project_id or not project_name.strip()):
+            raise ValueError("Invalid project repository bootstrap arguments")
+        if not create_repository:
+            repository_url = validate_repository_url(repository_url)
 
         workspace_root.mkdir(parents=True, exist_ok=True)
         with lock_path.open("w", encoding="utf-8") as lock_file:
@@ -283,6 +414,49 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             state = _read_state(state_file)
             if state["status"] != "new" and state.get("session_id") != session_id:
                 raise RuntimeError("Recovery state references a different DSH session")
+
+            if create_repository:
+                if state.get("repository_url"):
+                    repository_url = validate_repository_url(state["repository_url"])
+                    base_branch = state.get("default_branch") or base_branch
+                    repository_html_url = state.get("repository_html_url", "")
+                else:
+                    created_repository = _create_github_repository(
+                        project_id,
+                        project_name,
+                        project_description,
+                    )
+                    repository_url = validate_repository_url(created_repository["ssh_url"])
+                    base_branch = created_repository["default_branch"]
+                    repository_html_url = created_repository["html_url"]
+                    state.update(
+                        {
+                            "status": "repository_created",
+                            "session_id": session_id,
+                            "repository_url": repository_url,
+                            "repository_html_url": repository_html_url,
+                            "default_branch": base_branch,
+                        }
+                    )
+                    _write_state(state_file, state)
+                report_event(
+                    step_id=str(step_uuid),
+                    event_type="repository.created",
+                    message=(
+                        "Project Manager создал приватный GitHub-репозиторий "
+                        "и инициализировал его файлом README.md."
+                    ),
+                    event_id=f"{task_id}:repository-created",
+                    payload={
+                        "repository_url": repository_html_url,
+                        "ssh_url": repository_url,
+                        "default_branch": base_branch,
+                    },
+                )
+            else:
+                state.setdefault("repository_url", repository_url)
+                state.setdefault("default_branch", base_branch)
+
             has_saved_dsh_data = _has_saved_dsh_data(dsh_home)
             _prepare_repository(
                 repository_url,
@@ -297,8 +471,17 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                     "DSH_HOME contains session data but the workspace recovery state is missing"
                 )
 
-            if state["status"] == "new":
-                _write_state(state_file, {"status": "running", "session_id": session_id})
+            if state["status"] in {"new", "repository_created"}:
+                _write_state(
+                    state_file,
+                    {
+                        "status": "running",
+                        "session_id": session_id,
+                        "repository_url": repository_url,
+                        "repository_html_url": state.get("repository_html_url", ""),
+                        "default_branch": base_branch,
+                    },
+                )
                 final_response = _run_dsh(
                     dsh_home=dsh_home,
                     repository=repository,
@@ -316,6 +499,9 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                     {
                         "status": "completed",
                         "session_id": session_id,
+                        "repository_url": repository_url,
+                        "repository_html_url": state.get("repository_html_url", ""),
+                        "default_branch": base_branch,
                         "final_response": final_response[:20000],
                     },
                 )
@@ -337,6 +523,9 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                     {
                         "status": "completed",
                         "session_id": session_id,
+                        "repository_url": repository_url,
+                        "repository_html_url": state.get("repository_html_url", ""),
+                        "default_branch": base_branch,
                         "final_response": final_response[:20000],
                     },
                 )
@@ -351,6 +540,9 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
                 {
                     "status": "pushed",
                     "session_id": session_id,
+                    "repository_url": repository_url,
+                    "repository_html_url": state.get("repository_html_url", ""),
+                    "default_branch": base_branch,
                     "commit_sha": commit_sha,
                     "final_response": final_response[:20000],
                 },
@@ -370,7 +562,13 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             event_id=f"{task_id}:completed",
             payload=payload,
         )
-        return {"branch": branch_name, "commit_sha": commit_sha, "workspace": str(repository)}
+        return {
+            "branch": branch_name,
+            "commit_sha": commit_sha,
+            "workspace": str(repository),
+            "repository_url": repository_url,
+            "default_branch": base_branch,
+        }
     except SoftTimeLimitExceeded:
         report_event(
             step_id=str(step_uuid),

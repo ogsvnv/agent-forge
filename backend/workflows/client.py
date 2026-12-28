@@ -40,6 +40,10 @@ def enqueue_dsh_execution(  # noqa: PLR0913
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
     task_id: str | None = None,
+    create_repository: bool = False,
+    project_id: str = "",
+    project_name: str = "",
+    project_description: str = "",
 ) -> str:
     """Dispatch one workflow step to the isolated DSH worker queue."""
     result = app.send_task(
@@ -55,6 +59,10 @@ def enqueue_dsh_execution(  # noqa: PLR0913
             "base_url": base_url,
             "max_tokens": max_tokens,
             "reasoning_effort": reasoning_effort,
+            "create_repository": create_repository,
+            "project_id": project_id,
+            "project_name": project_name,
+            "project_description": project_description,
         },
         queue="dsh",
     )

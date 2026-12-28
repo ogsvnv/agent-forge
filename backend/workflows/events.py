@@ -47,6 +47,7 @@ EVENT_STATUS = {
 
 EVENT_MESSAGES = {
     "step.assigned": "Сотрудник получил новую задачу.",
+    "repository.created": "Project Manager создал приватный GitHub-репозиторий и README.md.",
     "task.started": "Celery начал выполнение этапа.",
     "dsh.started": "DSH начал работу.",
     "dsh.progress": "DSH сообщил о ходе выполнения.",
@@ -203,6 +204,28 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                 target_status = WorkflowStep.Status.FAILED
                 text = f"{text}\n\n{gate_error}"[:2000]
         stored_event_type = "step.failed" if gate_error else event_type
+
+        if (
+            source == WorkflowEvent.Source.DSH
+            and event_type == "repository.created"
+            and step.key == "intake"
+            and step.run.project_id
+        ):
+            repository_url = event_payload.get("repository_url")
+            default_branch = event_payload.get("default_branch")
+            if isinstance(repository_url, str) and isinstance(default_branch, str):
+                from workflows.orchestration import (  # noqa: PLC0415
+                    normalize_github_repository_url,
+                    validate_base_branch,
+                )
+
+                normalize_github_repository_url(repository_url)
+                validate_base_branch(default_branch)
+                project = Project.objects.select_for_update().get(pk=step.run.project_id)
+                if not project.repository_url:
+                    project.repository_url = repository_url
+                    project.default_branch = default_branch
+                    project.save(update_fields=("repository_url", "default_branch", "updated_at"))
 
         event = WorkflowEvent.objects.create(
             step=step,

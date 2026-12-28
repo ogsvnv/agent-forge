@@ -86,7 +86,7 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
     lines = [
         f"Проект: {project.name}",
         f"Описание: {project.description or 'Не указано.'}",
-        f"GitHub repository: {project.repository_url}",
+        f"GitHub repository: {project.repository_url or 'будет создан Project Manager на этом этапе'}",
         f"Основная ветка: {project.default_branch}",
         "",
         f"Твоя роль: {spec.agent_slug}.",
@@ -154,21 +154,6 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
             steps = list(run.steps.select_related("agent").order_by("sequence", "created_at"))
             if steps and steps[-1].status != WorkflowStep.Status.SUCCEEDED:
                 return None
-            if not project.repository_url:
-                if run.status != WorkflowRun.Status.WAITING:
-                    run.status = WorkflowRun.Status.WAITING
-                    run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number=1).update(
-                    status=ProjectStage.Status.BLOCKED,
-                    last_message="Для запуска AI-команды укажите GitHub repository.",
-                )
-                return None
-            if run.status == WorkflowRun.Status.WAITING and not steps:
-                run.status = WorkflowRun.Status.QUEUED
-                run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number=1).update(
-                    status=ProjectStage.Status.PENDING, last_message=""
-                )
             completed_keys = {
                 step.key for step in steps if step.status == WorkflowStep.Status.SUCCEEDED
             }
@@ -180,6 +165,23 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
                     status=Project.Status.COMPLETED, updated_at=timezone.now()
                 )
                 return None
+            if not project.repository_url and spec.key != "intake":
+                if run.status != WorkflowRun.Status.WAITING:
+                    run.status = WorkflowRun.Status.WAITING
+                    run.save(update_fields=("status", "updated_at"))
+                ProjectStage.objects.filter(
+                    project=project, number__in=spec.stage_numbers
+                ).update(
+                    status=ProjectStage.Status.BLOCKED,
+                    last_message="Ожидается GitHub-репозиторий для продолжения работы.",
+                )
+                return None
+            if run.status == WorkflowRun.Status.WAITING and not steps:
+                run.status = WorkflowRun.Status.QUEUED
+                run.save(update_fields=("status", "updated_at"))
+                ProjectStage.objects.filter(project=project, number=1).update(
+                    status=ProjectStage.Status.PENDING, last_message=""
+                )
             agent = AgentProfile.objects.filter(slug=spec.agent_slug, is_active=True).first()
             if agent is None:
                 run.status = WorkflowRun.Status.FAILED
@@ -195,7 +197,10 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
             if WorkflowStep.objects.filter(agent=agent, status__in=ACTIVE_STEP_STATUSES).exists():
                 return None
             try:
-                normalize_github_repository_url(project.repository_url)
+                if project.repository_url:
+                    normalize_github_repository_url(project.repository_url)
+                elif spec.key != "intake":
+                    raise ValueError("Для продолжения workflow необходим GitHub repository.")
                 base_branch = validate_base_branch(project.default_branch)
             except ValueError as error:
                 run.status = WorkflowRun.Status.FAILED
@@ -250,7 +255,14 @@ def _dispatch_step(step_id: str) -> bool:
             if project is None:
                 return False
 
-            repository_url = normalize_github_repository_url(project.repository_url)
+            create_repository = not bool(project.repository_url)
+            if create_repository and step.key != "intake":
+                raise ValueError("Only the Project Manager intake step may create a repository.")
+            repository_url = (
+                normalize_github_repository_url(project.repository_url)
+                if project.repository_url
+                else ""
+            )
             record_workflow_event(
                 step_id=step.pk,
                 source=WorkflowEvent.Source.SYSTEM,
@@ -266,6 +278,10 @@ def _dispatch_step(step_id: str) -> bool:
                 base_branch=step.base_branch,
                 prompt=step.prompt,
                 task_id=f"workflow-step-{step.pk}",
+                create_repository=create_repository,
+                project_id=str(project.pk),
+                project_name=project.name,
+                project_description=project.description,
             )
             WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
                 celery_task_id=task_id,

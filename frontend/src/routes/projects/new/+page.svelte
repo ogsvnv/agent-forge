@@ -116,15 +116,14 @@
     </label>
 
     <label class="field-wide">
-      GitHub Repository <span>*</span>
+      GitHub Repository
       <input
         bind:value={repositoryUrl}
         name="repository_url"
         maxlength="500"
         placeholder="https://github.com/owner/repository или git@github.com:owner/repository.git"
-        required
       />
-      <small>Обязателен для работы AI-сотрудников. Поддерживаются HTTPS и SSH.</small>
+      <small>Необязательно. Если оставить пустым, Project Manager создаст приватный репозиторий с README.md.</small>
     </label>
 
     <label>

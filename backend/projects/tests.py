@@ -85,16 +85,18 @@ class ProjectApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.assertFalse(Project.objects.exists())
 
-    def test_project_creation_api_requires_github_repository(self):
+    def test_project_creation_api_allows_empty_github_repository(self):
         response = self.client.post(
             reverse("projects-list"),
             data={"name": "Agent Forge"},
             content_type="application/json",
         )
 
-        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
-        self.assertIn("GitHub repository", response.json()["detail"])
-        self.assertFalse(Project.objects.exists())
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        self.assertEqual(project.repository_url, "")
+        self.assertEqual(project.default_branch, "main")
+        self.assertEqual(project.stages.count(), 8)
 
     def test_project_creation_api_rejects_non_github_repository_url(self):
         response = self.client.post(

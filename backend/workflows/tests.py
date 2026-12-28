@@ -410,27 +410,54 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
         self.assertEqual(self.project.status, Project.Status.ON_HOLD)
 
-    def test_project_without_repository_waits_and_resumes_after_url_is_added(self):
+    def test_project_without_repository_dispatches_project_manager_to_create_one(self):
         project = Project.objects.create(name="Project without repository")
         run = project.workflow_run
 
-        self.assertEqual(dispatch_ready_project_steps(), 0)
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+
+        step = run.steps.get(key="intake")
+        self.assertEqual(step.agent.slug, "project-manager")
+        self.assertEqual(enqueue.call_args.kwargs["repository_url"], "")
+        self.assertTrue(enqueue.call_args.kwargs["create_repository"])
+        self.assertEqual(enqueue.call_args.kwargs["project_id"], str(project.pk))
+        self.assertEqual(enqueue.call_args.kwargs["project_name"], project.name)
         run.refresh_from_db()
-        self.assertEqual(run.status, WorkflowRun.Status.WAITING)
-        self.assertEqual(
-            project.stages.get(number=1).status,
-            ProjectStage.Status.BLOCKED,
-        )
+        self.assertEqual(run.status, WorkflowRun.Status.RUNNING)
 
-        project.repository_url = "git@github.com:owner/repository.git"
-        project.save(update_fields=("repository_url",))
-
+    def test_repository_created_event_persists_url_and_default_branch(self):
+        project = Project.objects.create(name="Project without repository")
+        run = project.workflow_run
         with patch(
             "workflows.orchestration.enqueue_dsh_execution",
             side_effect=self._enqueue,
         ):
             self.assertEqual(dispatch_ready_project_steps(), 1)
-        self.assertTrue(run.steps.filter(key="intake").exists())
+        step = run.steps.get(key="intake")
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="repository.created",
+            message="Создан приватный GitHub-репозиторий и README.md.",
+            payload={
+                "repository_url": "https://github.com/ogsvnv/project-without-repository",
+                "ssh_url": "git@github.com:ogsvnv/project-without-repository.git",
+                "default_branch": "master",
+            },
+            external_id="repository-created-1",
+        )
+
+        project.refresh_from_db()
+        self.assertEqual(
+            project.repository_url,
+            "https://github.com/ogsvnv/project-without-repository",
+        )
+        self.assertEqual(project.default_branch, "master")
 
     def test_github_repository_urls_are_normalized_to_ssh(self):
         self.assertEqual(
