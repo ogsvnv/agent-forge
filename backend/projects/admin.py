@@ -41,8 +41,6 @@ class ProjectStageAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-
-
 @admin.register(ProjectTask)
 class ProjectTaskAdmin(admin.ModelAdmin):
     """Manage company-wide tasks and their assignments."""

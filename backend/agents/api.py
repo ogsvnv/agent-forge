@@ -490,23 +490,23 @@ def _delete_agent(agent):
 
     from projects.models import ProjectTask  # noqa: PLC0415
 
-    if ProjectTask.objects.filter(executor=agent).exists():
-        return JsonResponse(
-            {
-                "detail": (
-                    "Нельзя уволить сотрудника, пока на него назначены общие задачи. "
-                    "Сначала переназначьте или удалите эти задачи."
-                )
-            },
-            status=HTTPStatus.CONFLICT,
-        )
-
     avatar_name = agent.avatar.name if agent.avatar else ""
     avatar_storage = agent.avatar.storage if agent.avatar else None
     with transaction.atomic():
+        locked_agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+        if ProjectTask.objects.filter(executor=locked_agent).exists():
+            return JsonResponse(
+                {
+                    "detail": (
+                        "Нельзя уволить сотрудника, пока на него назначены общие задачи. "
+                        "Сначала переназначьте или удалите эти задачи."
+                    )
+                },
+                status=HTTPStatus.CONFLICT,
+            )
         # Remove workflow history first because WorkflowStep protects its employee.
-        agent.steps.all().delete()
-        agent.delete()
+        locked_agent.steps.all().delete()
+        locked_agent.delete()
         if avatar_name and avatar_storage is not None:
             transaction.on_commit(lambda: avatar_storage.delete(avatar_name))
     return HttpResponse(status=HTTPStatus.NO_CONTENT)
