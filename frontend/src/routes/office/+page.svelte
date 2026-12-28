@@ -54,8 +54,19 @@
   const reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
   const idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
   const officeHeight = $derived(
-    Math.max(600, 119 + Math.ceil(agents.length / 3) * 190 + 75)
+    Math.max(600, 126 + Math.ceil(agents.length / 3) * 205 + 70)
   );
+
+  function stationX(index: number): number {
+    const rowStart = Math.floor(index / 3) * 3;
+    const rowSize = Math.min(3, agents.length - rowStart);
+    const rowWidth = rowSize * 220 + (rowSize - 1) * 68;
+    return (1000 - rowWidth) / 2 + (index % 3) * 288;
+  }
+
+  function stationY(index: number): number {
+    return 120 + Math.floor(index / 3) * 205;
+  }
 
   function agentById(id: AgentId): Agent | undefined {
     return agents.find((agent) => agent.id === id);
@@ -244,106 +255,107 @@
     </div>
 
     <div class="map-viewport" aria-label="Интерактивный план офиса сверху">
-      <svg class="floor-svg" id="floor-svg" style={"transform: scale(" + zoom + ")"} viewBox={`0 0 1000 ${officeHeight}`} role="img" aria-label="План офиса Agent Forge сверху: переговорная, зона фокусной работы, кухня и рабочие места">
-              <defs>
-                <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/></pattern>
-                <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/></filter>
-              </defs>
-              <rect x="18" y="18" width="964" height={officeHeight - 36} rx="18" fill="#f6f7f2" stroke="#d8dfd7" stroke-width="2"/>
-              <rect x="25" y="25" width="950" height={officeHeight - 50} rx="13" fill="url(#floor-grid)"/>
+      <svg
+        class="floor-svg"
+        id="floor-svg"
+        style={"transform: scale(" + zoom + ")"}
+        viewBox={`0 0 1000 ${officeHeight}`}
+        role="img"
+        aria-label="Единое помещение офиса Agent Forge с рабочими местами и аватарами сотрудников"
+      >
+        <defs>
+          <pattern id="floor-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+            <path d="M28 0H0V28" fill="none" stroke="#e9ede8" stroke-width=".8"/>
+          </pattern>
+          <filter id="desk-shadow" x="-20%" y="-25%" width="140%" height="160%">
+            <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#293d30" flood-opacity=".08"/>
+          </filter>
+        </defs>
+        <rect
+          x="18"
+          y="18"
+          width="964"
+          height={officeHeight - 36}
+          rx="18"
+          fill="#f6f7f2"
+          stroke="#d8dfd7"
+          stroke-width="2"
+        />
+        <rect
+          x="25"
+          y="25"
+          width="950"
+          height={officeHeight - 50}
+          rx="13"
+          fill="url(#floor-grid)"
+        />
+        <text x="52" y="62" class="room-number">AGENT FORGE / OPEN OFFICE</text>
+        <text x="52" y="84" class="room-label">ОБЩЕЕ РАБОЧЕЕ ПРОСТРАНСТВО</text>
+        <path d="M45 100H955" stroke="#e3e9e2" stroke-width="1" stroke-dasharray="3 5"/>
 
-              <!-- Переговорная -->
-              <rect x="42" y="43" width="223" height="183" rx="10" fill="#eef2ec" stroke="#d7dfd6" stroke-width="1.5"/>
-              <text x="57" y="65" class="room-number">01 / MEETING</text>
-              <text x="57" y="84" class="room-label">ПЕРЕГОВОРНАЯ</text>
-              <rect x="91" y="111" width="124" height="68" rx="23" fill="#d8c8ad" stroke="#c6b597" stroke-width="1.5"/>
-              <rect x="104" y="121" width="98" height="48" rx="16" fill="#e8dcc7"/>
-              <circle cx="83" cy="119" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
-              <circle cx="83" cy="169" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
-              <circle cx="223" cy="119" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
-              <circle cx="223" cy="169" r="10" fill="#d2ddd3" stroke="#bdcbbf"/>
-              <rect x="139" y="95" width="27" height="10" rx="4" fill="#c8d7ca"/>
-              <path d="M151 95v-13m-7 5 7-6 7 6" stroke="#8da997" fill="none" stroke-width="1.5"/>
-              <g transform="translate(51 187)"><circle cx="9" cy="8" r="8" fill="#9eb69f"/><path d="M9 1 7-8M9 2 2-5M9 2 16-5" stroke="#6f9a7a" stroke-width="2"/><rect x="2" y="14" width="14" height="8" rx="2" fill="#c5ad8d"/></g>
-
-              <!-- Комната фокуса -->
-              <rect x="42" y="244" width="223" height="126" rx="10" fill="#f0f1ec" stroke="#d7dfd6" stroke-width="1.5"/>
-              <text x="57" y="266" class="room-number">02 / FOCUS</text>
-              <text x="57" y="285" class="room-label">ТИХАЯ ЗОНА</text>
-              <rect x="60" y="301" width="84" height="49" rx="7" fill="#dce6dc" stroke="#c9d6ca"/>
-              <rect x="157" y="301" width="84" height="49" rx="7" fill="#dce6dc" stroke="#c9d6ca"/>
-              <rect x="71" y="310" width="62" height="25" rx="4" fill="#f8faf7" stroke="#cbd7cd"/>
-              <rect x="168" y="310" width="62" height="25" rx="4" fill="#f8faf7" stroke="#cbd7cd"/>
-              <circle cx="102" cy="343" r="5" fill="#a2b7a5"/><circle cx="199" cy="343" r="5" fill="#a2b7a5"/>
-              <path d="M151 295v60" stroke="#d6ded5" stroke-dasharray="3 4"/>
-
-              <!-- Кухня -->
-              <rect x="42" y="388" width="223" height="165" rx="10" fill="#f1eee7" stroke="#ddd8cb" stroke-width="1.5"/>
-              <text x="57" y="410" class="room-number">03 / BREAK AREA</text>
-              <text x="57" y="429" class="room-label">КУХНЯ И ОТДЫХ</text>
-              <rect x="60" y="448" width="185" height="26" rx="6" fill="#d7d0c2" stroke="#c7bead"/>
-              <rect x="72" y="453" width="36" height="16" rx="3" fill="#ede8dd"/>
-              <rect x="119" y="453" width="38" height="16" rx="3" fill="#ede8dd"/>
-              <rect x="169" y="453" width="60" height="16" rx="3" fill="#c4d3c6"/>
-              <circle cx="196" cy="461" r="5" fill="#8da995"/>
-              <rect x="87" y="491" width="110" height="42" rx="12" fill="#d9c4aa" stroke="#c7b296"/>
-              <rect x="98" y="498" width="88" height="28" rx="9" fill="#eadcc8"/>
-              <rect x="70" y="492" width="12" height="31" rx="5" fill="#d4bd9e"/>
-              <g transform="translate(218 510)"><circle cx="7" cy="0" r="7" fill="#9bb49a"/><path d="M7-3 1-14M7-3 14-15M7-3 20-7M7-3-3-9" stroke="#6e9b78" stroke-width="2"/><rect x="0" y="8" width="14" height="9" rx="3" fill="#c1a988"/></g>
-
-              <!-- Основная инженерная зона -->
-              <rect x="288" y="43" width="672" height={officeHeight - 86} rx="10" fill="#f8f9f5" stroke="#d7dfd6" stroke-width="1.5"/>
-              <text x="309" y="68" class="room-number">04 / ENGINEERING FLOOR</text>
-              <text x="309" y="88" class="room-label">РАБОЧАЯ ЗОНА РАЗРАБОТКИ</text>
-              <path d="M305 98H943" stroke="#e3e9e2" stroke-width="1" stroke-dasharray="3 5"/>
-              <path d="M305 282H943" stroke="#e8ece6" stroke-width="1" stroke-dasharray="3 5"/>
-
-              <!-- Растения и общий инвентарь -->
-              <g transform="translate(914 112)"><ellipse cx="0" cy="0" rx="13" ry="9" fill="#9db79d"/><path d="M0 1-9-14M0 1 1-18M0 1 11-13M0 1 16-4M0 1-16-4" stroke="#6d9977" stroke-width="3" stroke-linecap="round"/><rect x="-8" y="10" width="16" height="12" rx="3" fill="#c5ad8c"/></g>
-              <g transform="translate(916 482)"><ellipse cx="0" cy="0" rx="12" ry="8" fill="#a6bea2"/><path d="M0 1-11-12M0 1 1-16M0 1 12-12M0 1 15-2" stroke="#739b78" stroke-width="3" stroke-linecap="round"/><rect x="-8" y="9" width="16" height="11" rx="3" fill="#c5ad8c"/></g>
-              <rect x="847" y="463" width="48" height="34" rx="8" fill="#ded4c3" stroke="#ccbea8"/>
-              <rect x="854" y="470" width="34" height="20" rx="5" fill="#eee8dd"/>
-              <text x="871" y="484" fill="#8f806c" font-size="7" text-anchor="middle">LOUNGE</text>
-
-              {#each agents as agent, index (agent.id)}
-                <g
-                  class="station"
-                  class:state-working={agent.state === "working"}
-                  class:state-review={agent.state === "review"}
-                  class:state-idle={agent.state === "idle"}
-                  class:selected={selectedAgentId === agent.id}
-                  class:is-hidden={!isVisible(agent.id)}
-                  data-agent={agent.id}
-                  data-state={agent.state}
-                  transform={`translate(${318 + (index % 3) * 195} ${119 + Math.floor(index / 3) * 190})`}
-                  tabindex="0"
-                  role="button"
-                  aria-label={`Рабочее место ${agent.role}: ${agent.name}`}
-                  aria-pressed={selectedAgentId === agent.id}
-                  onclick={() => selectAgent(agent.id)}
-                  onkeydown={(event) => handleStationKeydown(event, agent.id)}
-                >
-                  <rect class="desk-top" x="0" y="0" width="174" height="78" rx="9" filter="url(#desk-shadow)"/>
-                  <rect class="monitor" x="55" y="11" width="64" height="37" rx="4"/>
-                  <rect class="monitor-screen" x="60" y="16" width="54" height="26" rx="2"/>
-                  <path d="M65 24h40m-40 6h31m-31 6h35" stroke="#e7f0e8" stroke-width="2" stroke-linecap="round"/>
-                  <rect x="72" y="49" width="30" height="3" rx="1.5" fill="#c2cec4"/>
-                  <rect class="keyboard" x="59" y="58" width="56" height="8" rx="3"/>
-                  <circle class="chair" cx="87" cy="95" r="17"/>
-                  <circle class="avatar-ring" cx="87" cy="92" r="14"/>
-                  {#if agent.avatar_url}
-                    <image href={agent.avatar_url} x="73" y="78" width="28" height="28" preserveAspectRatio="xMidYMid slice"/>
-                  {:else}
-                    <circle class="avatar-face" cx="87" cy="88" r="5"/>
-                    <path class="avatar-body" d="M77 98q10-13 20 0v3H77z"/>
-                    <text class="avatar-initials" x="87" y="114">{agent.initials}</text>
-                  {/if}
-                  <circle class="station-dot" cx="162" cy="10" r="5"/>
-                  <text class="station-name" x="87" y="130">{agent.name}</text>
-                  <text class="station-role" x="87" y="144">{agent.role}</text>
-                </g>
-              {/each}
-            </svg>
+        {#each agents as agent, index (agent.id)}
+          <g
+            class="station"
+            class:state-working={agent.state === "working"}
+            class:state-review={agent.state === "review"}
+            class:state-idle={agent.state === "idle"}
+            class:selected={selectedAgentId === agent.id}
+            class:is-hidden={!isVisible(agent.id)}
+            data-agent={agent.id}
+            data-state={agent.state}
+            transform={`translate(${stationX(index)} ${stationY(index)})`}
+            tabindex="0"
+            role="button"
+            aria-label={`Рабочее место ${agent.role}: ${agent.name}, ${agent.status}`}
+            aria-pressed={selectedAgentId === agent.id}
+            onclick={() => selectAgent(agent.id)}
+            onkeydown={(event) => handleStationKeydown(event, agent.id)}
+          >
+            <rect
+              class="desk-top"
+              x="0"
+              y="0"
+              width="220"
+              height="78"
+              rx="10"
+              filter="url(#desk-shadow)"
+            />
+            <rect class="monitor" x="76" y="11" width="68" height="40" rx="4"/>
+            <rect class="monitor-screen" x="81" y="16" width="58" height="29" rx="2"/>
+            <path
+              d="M87 24h38m-38 7h29m-29 7h34"
+              stroke="#e7f0e8"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+            <rect x="93" y="52" width="34" height="3" rx="1.5" fill="#c2cec4"/>
+            <rect class="keyboard" x="82" y="61" width="56" height="8" rx="3"/>
+            <circle class="chair" cx="110" cy="111" r="27"/>
+            {#if agent.avatar_url}
+              <clipPath id={"avatar-clip-" + agent.id}>
+                <circle cx="110" cy="111" r="23"/>
+              </clipPath>
+              <image
+                href={agent.avatar_url}
+                x="87"
+                y="88"
+                width="46"
+                height="46"
+                clip-path={"url(#avatar-clip-" + agent.id + ")"}
+                preserveAspectRatio="xMidYMid slice"
+              />
+              <circle class="avatar-outline" cx="110" cy="111" r="23"/>
+            {:else}
+              <circle class="avatar-placeholder" cx="110" cy="111" r="23"/>
+              <text class="avatar-initials" x="110" y="116">{agent.initials}</text>
+            {/if}
+            <circle class="station-dot" cx="204" cy="12" r="6"/>
+            <text class="station-name" x="110" y="153">{agent.name}</text>
+            <text class="station-role" x="110" y="170">{agent.role}</text>
+            <text class="station-status" x="110" y="185">{agent.status}</text>
+          </g>
+        {/each}
+      </svg>
     </div>
 
     <div class="map-footer">
@@ -503,12 +515,12 @@
   .monitor-screen { fill: #9eb9a6; }
   .keyboard { fill: #eff2ee; stroke: #dce2dc; stroke-width: .8; }
   .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1; }
-  .avatar-ring { fill: #f5f7f4; stroke: #d6e0d8; stroke-width: 1.5; }
-  .avatar-face { fill: #e3b996; }
-  .avatar-body { fill: #477d60; }
-  .avatar-initials { fill: #fff; font-size: 8px; font-weight: 800; text-anchor: middle; }
+  .avatar-placeholder { fill: #477d60; stroke: #fff; stroke-width: 2; }
+  .avatar-outline { fill: none; stroke: #fff; stroke-width: 2; pointer-events: none; }
+  .avatar-initials { fill: #fff; font-size: 14px; font-weight: 800; text-anchor: middle; }
   .station-name { fill: #34443a; font-size: 10px; font-weight: 750; text-anchor: middle; }
   .station-role { fill: #89958d; font-size: 8px; text-anchor: middle; }
+  .station-status { fill: #89958d; font-size: 8px; font-weight: 650; text-anchor: middle; }
   .station-dot { stroke: #fff; stroke-width: 2; }
   .state-working .station-dot { fill: #58a879; }
   .state-review .station-dot { fill: #d7a34e; }
