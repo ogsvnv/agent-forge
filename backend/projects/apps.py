@@ -11,4 +11,4 @@ class ProjectsConfig(AppConfig):
 
     def ready(self) -> None:
         """Register project lifecycle hooks."""
-        from projects import signals  # noqa: F401
+        from projects import signals  # noqa: F401, PLC0415

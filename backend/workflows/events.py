@@ -8,7 +8,6 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
-
 from projects.models import Project, ProjectStage
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
@@ -113,7 +112,7 @@ def _update_run_status(run: WorkflowRun) -> None:
 
 def _schedule_project_dispatch() -> None:
     """Wake the dispatcher after a project step reaches a terminal state."""
-    from workflows.tasks import dispatch_project_workflows
+    from workflows.tasks import dispatch_project_workflows  # noqa: PLC0415
 
     try:
         dispatch_project_workflows.delay()
@@ -168,7 +167,7 @@ def _quality_gate(step: WorkflowStep, result: str) -> str | None:
     return None
 
 
-def record_workflow_event(  # noqa: PLR0913
+def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     *,
     step_id: UUID | str,
     source: str,
@@ -274,3 +273,4 @@ def record_workflow_event(  # noqa: PLR0913
         if run.project_id and step.status in TERMINAL_STEP_STATUSES:
             transaction.on_commit(_schedule_project_dispatch)
 
+    return event

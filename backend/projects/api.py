@@ -7,9 +7,9 @@ from accounts.decorators import api_login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
+from workflows.orchestration import normalize_github_repository_url
 
 from projects.models import Project, ProjectStage
-from workflows.orchestration import normalize_github_repository_url
 
 
 def _serialize_project(project: Project, *, include_stages: bool = False) -> dict:
@@ -57,7 +57,7 @@ def _serialize_project(project: Project, *, include_stages: bool = False) -> dic
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def project_list(request):
+def project_list(request):  # noqa: PLR0911
     """List projects or create one with its default lifecycle stages."""
     if request.method == "POST":
         try:

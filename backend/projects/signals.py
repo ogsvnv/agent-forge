@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 def _schedule_project_dispatch() -> None:
     """Kick the dispatcher after the project transaction has committed."""
-    from workflows.tasks import dispatch_project_workflows
+    from workflows.tasks import dispatch_project_workflows  # noqa: PLC0415
 
     try:
         dispatch_project_workflows.delay()
@@ -27,7 +27,7 @@ def create_project_workflow(sender, instance, created, raw=False, **kwargs):
     """Persist a project workflow once and schedule its first employee assignment."""
     if raw or not created:
         return
-    from workflows.models import WorkflowRun
+    from workflows.models import WorkflowRun  # noqa: PLC0415
 
     WorkflowRun.objects.create(
         project=instance,
