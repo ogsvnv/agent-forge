@@ -2,7 +2,6 @@
 
 from django.db import migrations, models
 
-
 DEFAULT_DUTIES = {
     "project-manager": (
         "Принимает задачи и уточняет требования; координирует этапы проекта; "

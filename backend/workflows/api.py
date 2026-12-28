@@ -13,7 +13,10 @@ from workflows.models import WorkflowEvent, WorkflowStep
 def _serialize_agent(agent: AgentProfile) -> dict:
     step = agent.active_steps[0] if agent.active_steps else None
     if step is None:
-        state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
+        if agent.is_on_vacation:
+            state, status, task = "idle", "В отпуске", "Новые задания не назначаются."
+        else:
+            state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
     elif step.status == WorkflowStep.Status.REVIEW:
         state, status = "review", "На ревью"
         task = step.last_message or step.title
@@ -25,6 +28,9 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
         task = step.last_message or step.title
 
+    if agent.is_on_vacation and step is not None:
+        status = "Завершает задачу перед отпуском"
+
     avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
     return {
         "id": agent.slug,
@@ -33,6 +39,7 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         "role": agent.role,
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
+        "is_on_vacation": agent.is_on_vacation,
         "state": state,
         "status": status,
         "task": task,

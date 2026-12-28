@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 
 from agents.models import AgentProfile, AgentTask
 
@@ -123,6 +124,115 @@ class AgentDirectoryApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.assertFalse(AgentProfile.objects.filter(name="Без должности").exists())
 
+    def test_dismiss_employee_deletes_profile_tasks_workflow_history_and_avatar(self):
+        avatar = SimpleUploadedFile(
+            "dismissed.png",
+            b"\x89PNG\r\n\x1a\n" + b"0" * 24,
+            content_type="image/png",
+        )
+        hire_response = self.client.post(
+            reverse("agents-list"),
+            data={
+                "name": "Dismissed Engineer",
+                "role": "Инженер",
+                "avatar": avatar,
+            },
+        )
+        self.assertEqual(hire_response.status_code, HTTPStatus.CREATED)
+        employee = AgentProfile.objects.get(slug="dismissed-engineer")
+        avatar_name = employee.avatar.name
+        avatar_storage = employee.avatar.storage
+        task = AgentTask.objects.create(agent=employee, title="Личная задача")
+        run = WorkflowRun.objects.create(title="История сотрудника")
+        step = WorkflowStep.objects.create(
+            run=run,
+            agent=employee,
+            key="custom-work",
+            title="Выполнить поручение",
+            status=WorkflowStep.Status.SUCCEEDED,
+        )
+        event = WorkflowEvent.objects.create(
+            step=step,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Задача завершена.",
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                reverse("agent-detail", kwargs={"agent_slug": employee.slug})
+            )
+
+        self.assertEqual(response.status_code, HTTPStatus.NO_CONTENT)
+        self.assertFalse(AgentProfile.objects.filter(pk=employee.pk).exists())
+        self.assertFalse(AgentTask.objects.filter(pk=task.pk).exists())
+        self.assertFalse(WorkflowStep.objects.filter(pk=step.pk).exists())
+        self.assertFalse(WorkflowEvent.objects.filter(pk=event.pk).exists())
+        self.assertFalse(avatar_storage.exists(avatar_name))
+
+    def test_dismissal_is_rejected_while_employee_has_active_workflow(self):
+        self.client.post(
+            reverse("agents-list"),
+            data={"name": "Busy Engineer", "role": "Инженер"},
+        )
+        employee = AgentProfile.objects.get(slug="busy-engineer")
+        run = WorkflowRun.objects.create(title="Активная работа")
+        WorkflowStep.objects.create(
+            run=run,
+            agent=employee,
+            key="active-work",
+            title="Работа ещё выполняется",
+            status=WorkflowStep.Status.RUNNING,
+        )
+
+        response = self.client.delete(reverse("agent-detail", kwargs={"agent_slug": employee.slug}))
+
+        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+        self.assertTrue(AgentProfile.objects.filter(pk=employee.pk).exists())
+
+    def test_system_employee_cannot_be_dismissed(self):
+        director = AgentProfile.objects.get(slug="director")
+
+        response = self.client.delete(reverse("agent-detail", kwargs={"agent_slug": director.slug}))
+
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
+        self.assertTrue(AgentProfile.objects.filter(pk=director.pk).exists())
+
+    def test_employee_can_take_and_return_from_vacation(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": True},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertTrue(self.agent.is_on_vacation)
+        self.assertTrue(response.json()["agent"]["is_on_vacation"])
+        self.assertIn("Текущее задание завершится", response.json()["detail"])
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": False},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.is_on_vacation)
+        self.assertFalse(response.json()["agent"]["is_on_vacation"])
+
+    def test_vacation_api_rejects_non_boolean_value(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": "yes"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.is_on_vacation)
+
     def test_agent_detail_returns_profile_and_tasks(self):
         task = AgentTask.objects.create(
             agent=self.agent,
@@ -130,9 +240,7 @@ class AgentDirectoryApiTests(TestCase):
             description="Реализовать REST endpoint.",
         )
 
-        response = self.client.get(
-            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug})
-        )
+        response = self.client.get(reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["agent"]

@@ -9,9 +9,9 @@ from agents.models import AgentProfile, AgentTask
 class AgentProfileAdmin(admin.ModelAdmin):
     """Manage the company roster and employee instructions."""
 
-    list_display = ("name", "role", "slug", "is_hired", "sort_order", "is_active")
+    list_display = ("name", "role", "slug", "is_hired", "is_on_vacation", "sort_order", "is_active")
     list_editable = ("sort_order", "is_active")
-    list_filter = ("is_hired", "is_active")
+    list_filter = ("is_hired", "is_on_vacation", "is_active")
     search_fields = ("name", "role", "slug", "duties", "instructions")
 
 

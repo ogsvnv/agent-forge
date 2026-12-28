@@ -6,11 +6,12 @@ from http import HTTPStatus
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
+from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_http_methods
 
 from agents.models import AgentProfile, AgentTask
 
@@ -49,9 +50,7 @@ def _serialize_task(task: AgentTask) -> dict:
 
 
 def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dict:
-    task_count = (
-        agent.task_count if hasattr(agent, "task_count") else agent.tasks.count()
-    )
+    task_count = agent.task_count if hasattr(agent, "task_count") else agent.tasks.count()
     avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
     payload = {
         "id": agent.slug,
@@ -62,6 +61,7 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "instructions": agent.instructions,
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
+        "is_on_vacation": agent.is_on_vacation,
         "tasks_count": task_count,
     }
     if include_tasks:
@@ -136,10 +136,7 @@ def agent_list(request):  # noqa: PLR0911
                 {"detail": "Укажите имя и должность сотрудника."},
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if (
-            len(name) > MAX_EMPLOYEE_NAME_LENGTH
-            or len(role) > MAX_EMPLOYEE_ROLE_LENGTH
-        ):
+        if len(name) > MAX_EMPLOYEE_NAME_LENGTH or len(role) > MAX_EMPLOYEE_ROLE_LENGTH:
             return JsonResponse(
                 {
                     "detail": (
@@ -186,8 +183,15 @@ def agent_list(request):  # noqa: PLR0911
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
 
 
+def _schedule_workflow_dispatch() -> None:
+    """Wake project workflows after an employee returns from vacation."""
+    from workflows.tasks import dispatch_project_workflows  # noqa: PLC0415
+
+    dispatch_project_workflows.delay()
+
+
 @api_login_required
-@require_GET
+@require_http_methods(["GET", "PATCH", "DELETE"])
 def agent_detail(request, agent_slug):
     """Return one employee profile together with its persisted tasks."""
     agent = get_object_or_404(
@@ -195,6 +199,61 @@ def agent_detail(request, agent_slug):
         slug=agent_slug,
         is_active=True,
     )
+    if request.method == "PATCH":
+        payload = _parse_payload(request)
+        if payload is None or not isinstance(payload.get("is_on_vacation"), bool):
+            return JsonResponse(
+                {"detail": "Передайте логическое значение is_on_vacation."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        is_on_vacation = payload["is_on_vacation"]
+        with transaction.atomic():
+            agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+            agent.is_on_vacation = is_on_vacation
+            agent.save(update_fields=("is_on_vacation", "updated_at"))
+            if not is_on_vacation:
+                transaction.on_commit(_schedule_workflow_dispatch, robust=True)
+
+        detail = (
+            "Отпуск включён. Текущее задание завершится, новые задания назначаться не будут."
+            if is_on_vacation
+            else "Сотрудник вернулся из отпуска. Ожидающие задания снова доступны."
+        )
+        return JsonResponse(
+            {"agent": _serialize_agent(agent, include_tasks=True), "detail": detail}
+        )
+
+    if request.method == "DELETE":
+        if not agent.is_hired:
+            return JsonResponse(
+                {"detail": "Системных сотрудников и директора нельзя уволить."},
+                status=HTTPStatus.FORBIDDEN,
+            )
+
+        from workflows.events import ACTIVE_STEP_STATUSES  # noqa: PLC0415
+
+        if agent.steps.filter(status__in=ACTIVE_STEP_STATUSES).exists():
+            return JsonResponse(
+                {
+                    "detail": (
+                        "Нельзя уволить сотрудника, пока у него есть активная задача workflow. "
+                        "Сначала завершите или отмените её."
+                    )
+                },
+                status=HTTPStatus.CONFLICT,
+            )
+
+        avatar_name = agent.avatar.name if agent.avatar else ""
+        avatar_storage = agent.avatar.storage if agent.avatar else None
+        with transaction.atomic():
+            # Remove workflow history first because WorkflowStep protects its employee.
+            agent.steps.all().delete()
+            agent.delete()
+            if avatar_name and avatar_storage is not None:
+                transaction.on_commit(lambda: avatar_storage.delete(avatar_name))
+        return HttpResponse(status=HTTPStatus.NO_CONTENT)
+
     return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True)})
 
 
@@ -225,10 +284,7 @@ def agent_task_list(request, agent_slug):
             {"detail": "Укажите название задачи."},
             status=HTTPStatus.BAD_REQUEST,
         )
-    if (
-        len(title) > MAX_TASK_TITLE_LENGTH
-        or len(description) > MAX_TASK_DESCRIPTION_LENGTH
-    ):
+    if len(title) > MAX_TASK_TITLE_LENGTH or len(description) > MAX_TASK_DESCRIPTION_LENGTH:
         return JsonResponse(
             {
                 "detail": (
