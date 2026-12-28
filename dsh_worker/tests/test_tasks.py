@@ -205,6 +205,44 @@ def test_task_only_prepares_workspace_and_relays_dsh_result(tmp_path, monkeypatc
     assert report_event.call_args_list[-1].kwargs["payload"]["result"] == result["result"]
 
 
+def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
+    """Simulate a DSH call that checks API access and answers OK."""
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(tmp_path / "workspaces"))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    received = {}
+
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            received["options"] = kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, prompt, session_id):
+            received["prompt"] = prompt
+            received["session_id"] = session_id
+            return SimpleNamespace(finish_reason="completed", final_response="OK")
+
+    monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
+
+    with patch("dsh_worker.tasks.report_event") as report_event:
+        result = tasks.execute_workflow_step(
+            step_id=str(uuid.uuid4()),
+            prompt="Проверь доступ к API и ответь OK.",
+        )
+
+    assert received["prompt"] == "Проверь доступ к API и ответь OK."
+    assert result["result"] == "OK"
+    event_types = [call.kwargs["event_type"] for call in report_event.call_args_list]
+    assert event_types == ["dsh.started", "dsh.completed"]
+    completed = report_event.call_args_list[-1].kwargs
+    assert completed["message"] == "OK"
+    assert completed["payload"]["result"] == "OK"
+
+
 def test_celery_task_has_graceful_and_hard_time_limits():
     soft_limit = tasks.execute_workflow_step.soft_time_limit
     assert soft_limit is not None
