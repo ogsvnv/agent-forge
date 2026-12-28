@@ -484,9 +484,13 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
 def _has_dsh_capacity(step_id: str) -> bool:
     """Serialize and check DSH slot capacity inside the caller's transaction."""
     WorkflowDispatchLock.objects.select_for_update().get(pk=1)
-    active_sessions = WorkflowStep.objects.filter(
-        status__in=ACTIVE_STEP_STATUSES,
-    ).exclude(celery_task_id="").count()
+    active_sessions = (
+        WorkflowStep.objects.filter(
+            status__in=ACTIVE_STEP_STATUSES,
+        )
+        .exclude(celery_task_id="")
+        .count()
+    )
     if active_sessions >= settings.DSH_SLOT:
         logger.info(
             "DSH capacity reached (%s/%s); step %s remains queued",
