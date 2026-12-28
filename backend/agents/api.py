@@ -59,9 +59,7 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "role": agent.role,
         "position_id": agent.position_id,
         "position_name": agent.position.name if agent.position_id else agent.role,
-        "position_workflow_key": (
-            agent.position.workflow_key if agent.position_id else None
-        ),
+        "position_workflow_key": (agent.position.workflow_key if agent.position_id else None),
         "duties": agent.duties,
         "instructions": agent.instructions,
         "avatar_url": avatar_url,
@@ -113,11 +111,7 @@ def _get_or_create_position(name: str) -> AgentPosition:
         return position
     normalized_name = name.casefold()
     existing = next(
-        (
-            item
-            for item in AgentPosition.objects.all()
-            if item.name.casefold() == normalized_name
-        ),
+        (item for item in AgentPosition.objects.all() if item.name.casefold() == normalized_name),
         None,
     )
     return existing or AgentPosition.objects.create(name=name)
@@ -182,9 +176,7 @@ def agent_list(request):  # noqa: PLR0911
 
         with transaction.atomic():
             position = _get_or_create_position(role)
-            last_order = (
-                AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
-            )
+            last_order = AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
             agent = AgentProfile.objects.create(
                 slug=_employee_slug(name),
                 name=name,

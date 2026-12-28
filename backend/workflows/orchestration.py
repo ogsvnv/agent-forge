@@ -191,9 +191,9 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
 
 def _available_agent_for_position(spec):
     """Find an available hired employee assigned to a pipeline position."""
-    position = AgentPosition.objects.select_for_update().filter(
-        workflow_key=spec.agent_slug
-    ).first()
+    position = (
+        AgentPosition.objects.select_for_update().filter(workflow_key=spec.agent_slug).first()
+    )
     if position is None:
         return None, f"Должность для этапа «{spec.title}» отсутствует в справочнике."
 

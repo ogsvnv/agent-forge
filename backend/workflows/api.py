@@ -37,9 +37,7 @@ def _serialize_agent(agent: AgentProfile) -> dict:
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
-        "position_workflow_key": (
-            agent.position.workflow_key if agent.position_id else None
-        ),
+        "position_workflow_key": (agent.position.workflow_key if agent.position_id else None),
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
         "is_on_vacation": agent.is_on_vacation,

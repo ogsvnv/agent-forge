@@ -73,9 +73,7 @@ class OfficeApiTests(TestCase):
         )
 
         payload = self.client.get(reverse("office-summary")).json()
-        developer = next(
-            item for item in payload["agents"] if item["id"] == "office-developer"
-        )
+        developer = next(item for item in payload["agents"] if item["id"] == "office-developer")
         self.assertEqual(developer["state"], "working")
         self.assertEqual(developer["status"], "В работе")
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
@@ -265,9 +263,9 @@ class ProjectWorkflowOrchestrationTests(TestCase):
     """Verify DSH dispatch, result handoff, and persisted project metadata."""
 
     def setUp(self):
-        AgentProfile.objects.filter(
-            slug__in=[step.agent_slug for step in PROJECT_PIPELINE]
-        ).update(is_hired=True)
+        AgentProfile.objects.filter(slug__in=[step.agent_slug for step in PROJECT_PIPELINE]).update(
+            is_hired=True
+        )
         self.project = Project.objects.create(
             name="Agent Forge automation",
             description="Build an AI development company.",
