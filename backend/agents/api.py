@@ -1,18 +1,31 @@
 """Authenticated API for the employee directory and personal task lists."""
 
 import json
+import uuid
 from http import HTTPStatus
+from pathlib import PurePath
 
 from accounts.decorators import api_login_required
-from django.db.models import Count
+from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_http_methods
 
 from agents.models import AgentProfile, AgentTask
 
 MAX_TASK_TITLE_LENGTH = 160
 MAX_TASK_DESCRIPTION_LENGTH = 5000
+MAX_EMPLOYEE_NAME_LENGTH = 80
+MAX_EMPLOYEE_ROLE_LENGTH = 100
+MAX_INSTRUCTIONS_LENGTH = 50000
+MAX_AVATAR_SIZE = 2 * 1024 * 1024
+AVATAR_SIGNATURES = {
+    ".jpg": b"\xff\xd8\xff",
+    ".jpeg": b"\xff\xd8\xff",
+    ".png": b"\x89PNG\r\n\x1a\n",
+    ".webp": b"RIFF",
+}
 
 
 def _parse_payload(request) -> dict | None:
@@ -39,13 +52,16 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
     task_count = (
         agent.task_count if hasattr(agent, "task_count") else agent.tasks.count()
     )
+    avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
     payload = {
         "id": agent.slug,
         "name": agent.name,
         "initials": agent.initials,
         "role": agent.role,
         "duties": agent.duties,
-        "avatar_url": agent.avatar_url,
+        "instructions": agent.instructions,
+        "avatar_url": avatar_url,
+        "is_hired": agent.is_hired,
         "tasks_count": task_count,
     }
     if include_tasks:
@@ -53,12 +69,119 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
     return payload
 
 
+def _validate_avatar(uploaded_file) -> str | None:
+    if uploaded_file.size > MAX_AVATAR_SIZE:
+        return "Размер аватара не должен превышать 2 МБ."
+
+    extension = PurePath(uploaded_file.name).suffix.lower()
+    signature_check = AVATAR_SIGNATURES.get(extension)
+    if signature_check is None:
+        return "Поддерживаются изображения PNG, JPEG и WEBP."
+
+    header = uploaded_file.read(12)
+    uploaded_file.seek(0)
+    if extension == ".webp":
+        is_valid = header[:4] == signature_check and header[8:12] == b"WEBP"
+    else:
+        is_valid = header.startswith(signature_check)
+    if not is_valid:
+        return "Файл не похож на изображение выбранного формата."
+    return None
+
+
+def _employee_slug(name: str) -> str:
+    base = slugify(name)[:22] or "employee"
+    if AgentProfile.objects.filter(slug=base).exists():
+        return f"{base[:22]}-{uuid.uuid4().hex[:8]}"
+    return base
+
+
+def _employee_initials(name: str) -> str:
+    parts = name.split()
+    initials = "".join(part[0] for part in parts[:2]) if len(parts) > 1 else name[:2]
+    return initials.upper()[:4]
+
+
 @api_login_required
-@require_GET
-def agent_list(request):
-    """Return all active AI employees and their task counts."""
-    agents = AgentProfile.objects.filter(is_active=True).annotate(
-        task_count=Count("tasks")
+@require_http_methods(["GET", "POST"])
+def agent_list(request):  # noqa: PLR0911
+    """List active employees or hire a new employee with an AGENTS.md instruction."""
+    if request.method == "POST":
+        if request.content_type == "application/json":
+            payload = _parse_payload(request)
+            uploaded_avatar = None
+        else:
+            payload = request.POST
+            uploaded_avatar = request.FILES.get("avatar")
+
+        if payload is None:
+            return JsonResponse(
+                {"detail": "Переданы некорректные данные."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        name = payload.get("name", "")
+        role = payload.get("role", "")
+        instructions = payload.get("instructions", "")
+        if not all(isinstance(value, str) for value in (name, role, instructions)):
+            return JsonResponse(
+                {"detail": "Имя, должность и инструкция должны быть текстом."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        name = name.strip()
+        role = role.strip()
+        instructions = instructions.strip()
+        if not name or not role:
+            return JsonResponse(
+                {"detail": "Укажите имя и должность сотрудника."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if (
+            len(name) > MAX_EMPLOYEE_NAME_LENGTH
+            or len(role) > MAX_EMPLOYEE_ROLE_LENGTH
+        ):
+            return JsonResponse(
+                {
+                    "detail": (
+                        f"Имя должно быть до {MAX_EMPLOYEE_NAME_LENGTH}, "
+                        f"а должность — до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
+                    )
+                },
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if len(instructions) > MAX_INSTRUCTIONS_LENGTH:
+            return JsonResponse(
+                {"detail": "Инструкция не должна превышать 50 000 символов."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if uploaded_avatar:
+            avatar_error = _validate_avatar(uploaded_avatar)
+            if avatar_error:
+                return JsonResponse(
+                    {"detail": avatar_error},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+
+        last_order = AgentProfile.objects.aggregate(value=Max("sort_order"))["value"] or 0
+        agent = AgentProfile.objects.create(
+            slug=_employee_slug(name),
+            name=name,
+            initials=_employee_initials(name),
+            role=role,
+            instructions=instructions,
+            is_hired=True,
+            sort_order=last_order + 10,
+            avatar=uploaded_avatar or "",
+        )
+        return JsonResponse(
+            {"agent": _serialize_agent(agent)},
+            status=HTTPStatus.CREATED,
+        )
+
+    agents = (
+        AgentProfile.objects.filter(is_active=True)
+        .filter(Q(is_hired=True) | Q(slug="director"))
+        .annotate(task_count=Count("tasks"))
     )
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
 

@@ -85,12 +85,13 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
     return fallback
 
 
-def _build_prompt(
+def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
     previous_steps: list[WorkflowStep],
     base_branch: str,
     step_id: str,
+    agent: AgentProfile,
 ) -> str:
     project = run.project
     lines = [
@@ -108,6 +109,16 @@ def _build_prompt(
         f"Задача: {spec.title}.",
         f"Цель этапа: {spec.objective}",
     ]
+    if agent.instructions.strip():
+        lines.extend(
+            [
+                "",
+                f"ПЕРСОНАЛЬНАЯ ИНСТРУКЦИЯ СОТРУДНИКА — {agent.name} (формат AGENTS.md):",
+                agent.instructions.strip(),
+                "Конкретное задание Agent Forge имеет приоритет, если отдельное требование "
+                "инструкции противоречит ему.",
+            ]
+        )
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
         for previous in previous_steps:
@@ -281,7 +292,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                     base_branch=previous_branch,
                 )
                 step.prompt = _build_prompt(
-                    run, spec, previous_steps, previous_branch, str(step.pk)
+                    run, spec, previous_steps, previous_branch, str(step.pk), agent
                 )
                 step.save()
             _mark_stages_started(

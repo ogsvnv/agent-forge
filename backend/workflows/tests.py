@@ -40,8 +40,18 @@ class OfficeApiTests(TestCase):
         self.assertEqual(payload["counts"]["review"], 0)
         self.assertEqual(
             {agent["id"] for agent in payload["agents"]},
-            {"hr", "project-manager", "architect", "developer", "reviewer", "tester", "release"},
+            {
+                "director",
+                "project-manager",
+                "architect",
+                "developer",
+                "reviewer",
+                "tester",
+                "release",
+            },
         )
+        director = next(agent for agent in payload["agents"] if agent["id"] == "director")
+        self.assertEqual(director["name"], "Директор")
         self.assertEqual(payload["events"], [])
 
     def test_office_reflects_active_workflow_step(self):
@@ -289,6 +299,22 @@ class ProjectWorkflowOrchestrationTests(TestCase):
                 event_type="step.assigned",
             ).exists()
         )
+
+    def test_personal_agents_md_instructions_are_passed_to_dsh(self):
+        developer = AgentProfile.objects.get(slug="developer")
+        developer.instructions = "# My custom role\n\nUse pytest and Ruff."
+        developer.save(update_fields=("instructions",))
+
+        for definition in PROJECT_PIPELINE[:3]:
+            self.assertEqual(self._dispatch_one(), 1)
+            previous = self.run.steps.get(key=definition.key)
+            self._complete(previous, f"Done {definition.key}")
+
+        self.assertEqual(self._dispatch_one(), 1)
+        step = self.run.steps.get(key="implementation")
+        self.assertIn("ПЕРСОНАЛЬНАЯ ИНСТРУКЦИЯ СОТРУДНИКА", step.prompt)
+        self.assertIn("# My custom role", step.prompt)
+        self.assertIn("Use pytest and Ruff.", step.prompt)
 
     def test_architect_receives_project_manager_result_and_branch(self):
         self._dispatch_one()

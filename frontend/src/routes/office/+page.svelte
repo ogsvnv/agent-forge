@@ -2,13 +2,15 @@
   import { goto } from "$app/navigation";
   import { onMount, tick } from "svelte";
 
-  type AgentId = "hr" | "project-manager" | "architect" | "developer" | "reviewer" | "tester" | "release";
+  type AgentId = string;
   type AgentState = "working" | "review" | "idle";
   type Agent = {
     id: AgentId;
     name: string;
     initials: string;
     role: string;
+    avatar_url: string;
+    is_hired: boolean;
     state: AgentState;
     status: string;
     task: string;
@@ -97,8 +99,9 @@
       void goto("/projects");
       return;
     }
-    if (id === "hr") {
-      void goto("/employees");
+    if (id === "director") {
+      const hasHiredEmployees = agents.some((agent) => agent.is_hired);
+      void goto(hasHiredEmployees ? "/employees/director" : "/employees");
       return;
     }
     selectedAgentId = id;
@@ -354,8 +357,8 @@
                 <text class="station-role" x="795" y="260">{agentById("reviewer")?.role ?? "Code Reviewer"}</text>
               </g>
 
-              <!-- Рабочее место HR -->
-              <g class="station" class:state-working={getAgentState("hr") === "working"} class:state-review={getAgentState("hr") === "review"} class:state-idle={getAgentState("hr") === "idle"} class:selected={selectedAgentId === "hr"} class:is-hidden={!isVisible("hr")} data-agent="hr" data-state={getAgentState("hr")} tabindex="0" role="button" aria-label="Открыть список сотрудников через HR" aria-pressed={selectedAgentId === "hr"} onclick={() => selectAgent("hr")} onkeydown={(event) => handleStationKeydown(event, "hr")}>
+              <!-- Рабочее место директора -->
+              <g class="station" class:state-working={getAgentState("director") === "working"} class:state-review={getAgentState("director") === "review"} class:state-idle={getAgentState("director") === "idle"} class:selected={selectedAgentId === "director"} class:is-hidden={!isVisible("director")} data-agent="director" data-state={getAgentState("director")} tabindex="0" role="button" aria-label="Открыть профиль директора или список сотрудников" aria-pressed={selectedAgentId === "director"} onclick={() => selectAgent("director")} onkeydown={(event) => handleStationKeydown(event, "director")}>
                 <rect class="desk-top" x="300" y="316" width="96" height="78" rx="9" filter="url(#desk-shadow)"/>
                 <rect class="monitor" x="323" y="327" width="50" height="32" rx="4"/>
                 <rect class="monitor-screen" x="327" y="331" width="42" height="22" rx="2" fill="#c7d8c8"/>
@@ -366,10 +369,10 @@
                 <circle class="avatar-ring" cx="348" cy="408" r="13"/>
                 <circle class="avatar-face" cx="348" cy="404" r="5"/>
                 <path class="avatar-body" d="M338 414q10-13 20 0v3h-20z" fill="#52765a"/>
-                <text class="avatar-initials" x="348" y="429">{agentById("hr")?.initials ?? "HR"}</text>
+                <text class="avatar-initials" x="348" y="429">{agentById("director")?.initials ?? "ДИ"}</text>
                 <circle class="station-dot" cx="383" cy="326" r="5"/>
-                <text class="station-name" x="348" y="443">{agentById("hr")?.name ?? "HR"}</text>
-                <text class="station-role" x="348" y="457">{agentById("hr")?.role ?? "HR-менеджер"}</text>
+                <text class="station-name" x="348" y="443">{agentById("director")?.name ?? "Директор"}</text>
+                <text class="station-role" x="348" y="457">{agentById("director")?.role ?? "Директор компании"}</text>
               </g>
 
               <!-- Стол тестировщика -->
@@ -455,7 +458,11 @@
             aria-pressed={selectedAgentId === agent.id}
             onclick={() => selectAgent(agent.id)}
           >
-            <span class="team-avatar">{agent.initials}</span>
+            {#if agent.avatar_url}
+              <img class="team-avatar" src={agent.avatar_url} alt={"Аватар " + agent.name} />
+            {:else}
+              <span class="team-avatar">{agent.initials}</span>
+            {/if}
             <span class="team-info"><strong>{agent.name}</strong><small>{agent.role}</small></span>
             <span class="status-label" class:review={agent.state === "review"} class:idle={agent.state === "idle"}>{agent.status}</span>
           </button>
@@ -607,7 +614,7 @@
   .team-list { padding: 0 10px 8px; }
   .team-row { display: flex; width: 100%; align-items: center; gap: 9px; padding: 9px 8px; border: 1px solid transparent; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; }
   .team-row:hover, .team-row.selected { border-color: #e4ece3; background: #f7faf6; }
-  .team-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 10px; color: #397052; background: #e7f0e9; font-size: 10px; font-weight: 800; }
+  .team-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 10px; color: #397052; background: #e7f0e9; font-size: 10px; font-weight: 800; object-fit: cover; }
   .team-row:nth-child(2) .team-avatar { color: #7565a9; background: #eeeaf8; }
   .team-row:nth-child(3) .team-avatar { color: #a6783b; background: #f8eee2; }
   .team-row:nth-child(4) .team-avatar { color: #5575a5; background: #e9eff8; }
