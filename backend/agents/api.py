@@ -6,6 +6,7 @@ from http import HTTPStatus
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
+from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -187,7 +188,7 @@ def agent_list(request):  # noqa: PLR0911
 
 
 @api_login_required
-@require_GET
+@require_http_methods(["GET", "DELETE"])
 def agent_detail(request, agent_slug):
     """Return one employee profile together with its persisted tasks."""
     agent = get_object_or_404(
@@ -195,6 +196,38 @@ def agent_detail(request, agent_slug):
         slug=agent_slug,
         is_active=True,
     )
+    if request.method == "DELETE":
+        if not agent.is_hired:
+            return JsonResponse(
+                {"detail": "Системных сотрудников и директора нельзя уволить."},
+                status=HTTPStatus.FORBIDDEN,
+            )
+
+        from workflows.events import ACTIVE_STEP_STATUSES
+
+        if agent.steps.filter(status__in=ACTIVE_STEP_STATUSES).exists():
+            return JsonResponse(
+                {
+                    "detail": (
+                        "Нельзя уволить сотрудника, пока у него есть активная задача workflow. "
+                        "Сначала завершите или отмените её."
+                    )
+                },
+                status=HTTPStatus.CONFLICT,
+            )
+
+        avatar_name = agent.avatar.name if agent.avatar else ""
+        avatar_storage = agent.avatar.storage if agent.avatar else None
+        with transaction.atomic():
+            # Remove workflow history first because WorkflowStep protects its employee.
+            agent.steps.all().delete()
+            agent.delete()
+            if avatar_name and avatar_storage is not None:
+                transaction.on_commit(
+                    lambda: avatar_storage.delete(avatar_name)
+                )
+        return HttpResponse(status=HTTPStatus.NO_CONTENT)
+
     return JsonResponse({"agent": _serialize_agent(agent, include_tasks=True)})
 
 
