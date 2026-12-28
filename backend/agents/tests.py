@@ -33,20 +33,35 @@ class AgentDirectoryApiTests(TestCase):
         self.assertFalse(director.is_hired)
         self.assertFalse(AgentProfile.objects.filter(slug="hr").exists())
 
-    def test_agent_list_returns_profiles_and_task_counts(self):
-        AgentTask.objects.create(agent=self.agent, title="Добавить endpoint")
+    def test_agent_list_returns_director_and_hired_employees(self):
+        director = AgentProfile.objects.get(slug="director")
+        AgentTask.objects.create(agent=director, title="Координировать компанию")
 
         response = self.client.get(reverse("agents-list"))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
-        payload = response.json()
-        self.assertEqual(len(payload["agents"]), 7)
-        developer = next(item for item in payload["agents"] if item["id"] == "developer")
-        self.assertEqual(developer["tasks_count"], 1)
-        self.assertTrue(developer["duties"])
-        self.assertTrue(developer["instructions"])
-        self.assertFalse(developer["is_hired"])
-        self.assertEqual(developer["avatar_url"], "")
+        employees = response.json()["agents"]
+        self.assertEqual([item["id"] for item in employees], ["director"])
+        self.assertEqual(employees[0]["tasks_count"], 1)
+        self.assertTrue(employees[0]["duties"])
+        self.assertTrue(employees[0]["instructions"])
+        self.assertFalse(employees[0]["is_hired"])
+
+        hired = AgentProfile.objects.create(
+            slug="hired-specialist",
+            name="Новый специалист",
+            initials="НС",
+            role="Специалист",
+            is_hired=True,
+        )
+        AgentTask.objects.create(agent=hired, title="Первая задача")
+        response = self.client.get(reverse("agents-list"))
+
+        self.assertEqual(
+            [item["id"] for item in response.json()["agents"]],
+            ["director", "hired-specialist"],
+        )
+        self.assertEqual(response.json()["agents"][1]["tasks_count"], 1)
 
     def test_hire_employee_saves_name_role_and_markdown_instructions(self):
         response = self.client.post(

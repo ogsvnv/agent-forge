@@ -6,7 +6,7 @@ from http import HTTPStatus
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
@@ -162,7 +162,11 @@ def agent_list(request):
             status=HTTPStatus.CREATED,
         )
 
-    agents = AgentProfile.objects.filter(is_active=True).annotate(task_count=Count("tasks"))
+    agents = (
+        AgentProfile.objects.filter(is_active=True)
+        .filter(Q(is_hired=True) | Q(slug="director"))
+        .annotate(task_count=Count("tasks"))
+    )
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
 
 
