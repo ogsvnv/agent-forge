@@ -119,6 +119,86 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(payload[0]["position"]["name"], self.position.name)
         self.assertEqual(payload[0]["executor"]["name"], self.executor.name)
 
+    def test_task_list_supports_status_filter_and_optional_pagination(self):
+        pending_tasks = [
+            ProjectTask.objects.create(
+                position=self.position,
+                executor=self.executor,
+                title=f"Ожидающая задача {index}",
+            )
+            for index in range(2)
+        ]
+        ProjectTask.objects.create(
+            position=self.position,
+            executor=self.executor,
+            title="Завершённая задача",
+            status=ProjectTask.Status.COMPLETED,
+        )
+
+        response = self.client.get(
+            reverse("project-task-list"),
+            {"status": ProjectTask.Status.PENDING, "page": "1", "page_size": "1"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()
+        self.assertEqual(len(payload["tasks"]), 1)
+        self.assertIn(payload["tasks"][0]["id"], [task.pk for task in pending_tasks])
+        self.assertEqual(
+            payload["pagination"],
+            {
+                "page": 1,
+                "page_size": 1,
+                "total": 2,
+                "pages": 2,
+                "has_next": True,
+                "has_previous": False,
+            },
+        )
+
+    def test_task_list_rejects_invalid_status_and_pagination(self):
+        cases = (
+            ({"status": "unknown"}, HTTPStatus.BAD_REQUEST),
+            ({"page": "zero"}, HTTPStatus.BAD_REQUEST),
+            ({"page_size": "101"}, HTTPStatus.BAD_REQUEST),
+            ({"page": "2", "page_size": "1"}, HTTPStatus.NOT_FOUND),
+        )
+        for params, expected_status in cases:
+            with self.subTest(params=params):
+                response = self.client.get(reverse("project-task-list"), params)
+                self.assertEqual(response.status_code, expected_status)
+
+    def test_task_detail_returns_task_by_id(self):
+        project = Project.objects.create(name="Проект карточки")
+        task = ProjectTask.objects.create(
+            project=project,
+            position=self.position,
+            executor=self.executor,
+            title="Прочитать задачу",
+            description="Подробности задачи.",
+        )
+
+        response = self.client.get(
+            reverse("project-task-detail", kwargs={"task_id": task.pk})
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()["task"]
+        self.assertEqual(payload["id"], task.pk)
+        self.assertEqual(payload["title"], task.title)
+        self.assertEqual(payload["description"], task.description)
+        self.assertEqual(payload["project"]["id"], str(project.pk))
+        self.assertEqual(payload["position"]["id"], self.position.pk)
+        self.assertEqual(payload["executor"]["id"], self.executor.slug)
+        self.assertEqual(payload["status"], task.status)
+
+    def test_task_detail_returns_404_for_unknown_id(self):
+        response = self.client.get(
+            reverse("project-task-detail", kwargs={"task_id": 999999})
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+
     def test_task_status_can_be_updated(self):
         task = ProjectTask.objects.create(
             position=self.position,
@@ -186,3 +266,8 @@ class ProjectTaskApiTests(TestCase):
         response = self.client.get(reverse("project-task-list"))
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+        detail_response = self.client.get(
+            reverse("project-task-detail", kwargs={"task_id": 1})
+        )
+        self.assertEqual(detail_response.status_code, HTTPStatus.UNAUTHORIZED)
