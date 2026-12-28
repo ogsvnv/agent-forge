@@ -173,9 +173,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 if run.status != WorkflowRun.Status.WAITING:
                     run.status = WorkflowRun.Status.WAITING
                     run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(
-                    project=project, number__in=spec.stage_numbers
-                ).update(
+                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
                     status=ProjectStage.Status.BLOCKED,
                     last_message="Ожидается GitHub-репозиторий для продолжения работы.",
                 )
