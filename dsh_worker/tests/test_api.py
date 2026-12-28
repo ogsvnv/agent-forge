@@ -7,7 +7,6 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 import pytest
-
 from dsh_worker.api import WorkerApiClient, WorkerApiError
 
 
