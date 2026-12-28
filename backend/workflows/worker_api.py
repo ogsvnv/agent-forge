@@ -195,9 +195,7 @@ def worker_cleanup_candidates(request):
 
     now = timezone.now()
     completed_cutoff = now - timedelta(days=settings.DSH_WORKSPACE_RETENTION_DAYS)
-    cancelled_cutoff = now - timedelta(
-        days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS
-    )
+    cancelled_cutoff = now - timedelta(days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS)
     candidates = (
         WorkflowStep.objects.filter(workspace_cleaned_at__isnull=True)
         .filter(
@@ -252,9 +250,7 @@ def worker_cleanup_complete(request):
 
     now = timezone.now()
     completed_cutoff = now - timedelta(days=settings.DSH_WORKSPACE_RETENTION_DAYS)
-    cancelled_cutoff = now - timedelta(
-        days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS
-    )
+    cancelled_cutoff = now - timedelta(days=settings.DSH_CANCELLED_WORKSPACE_RETENTION_DAYS)
     eligible_steps = (
         Q(
             status__in=(
