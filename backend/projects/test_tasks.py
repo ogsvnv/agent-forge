@@ -7,11 +7,11 @@ from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
+
+from projects.models import Project, ProjectTask
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowStep
 from workflows.orchestration import dispatch_ready_project_steps
-
-from projects.models import Project, ProjectTask
 
 class ProjectTaskApiTests(TestCase):
     """Verify task CRUD and required position-based executor assignment."""
