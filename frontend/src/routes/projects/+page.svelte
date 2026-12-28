@@ -63,7 +63,10 @@
     <h1>Проекты</h1>
     <p>Project Manager координирует задачи, этапы и работу AI-команды.</p>
   </div>
-  <a class="back-link" href="/office">← Вернуться в офис</a>
+  <div class="heading-actions">
+    <a class="back-link" href="/office">← Вернуться в офис</a>
+    <a class="primary-link" href="/projects/new">+ Новый проект</a>
+  </div>
 </section>
 
 <section class="summary-grid" aria-label="Сводка проектов">
@@ -98,8 +101,8 @@
     <div class="panel empty-state">
       <div class="empty-icon">◫</div>
       <h3>Проектов пока нет</h3>
-      <p>Создайте проект в Django Admin. Для него автоматически появятся восемь этапов.</p>
-      <code>/admin/projects/project/</code>
+      <p>Создайте первый проект. Для него автоматически появятся восемь этапов управления.</p>
+      <a class="primary-link" href="/projects/new">Создать проект</a>
     </div>
   {:else}
     <div class="project-grid">
@@ -132,6 +135,7 @@
 </section>
 
 <style>
+  .heading-actions { display: flex; align-items: center; gap: 18px; }
   .back-link { color: #54705d; font-size: 12px; font-weight: 650; }
   .back-link:hover { color: #244d3b; }
   .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 27px; }
@@ -170,7 +174,12 @@
   .empty-icon { display: grid; width: 48px; height: 48px; margin: 0 auto 14px; place-items: center; border-radius: 14px; color: #4b7458; background: #edf5eb; font-size: 24px; }
   .empty-state h3 { margin: 0 0 7px; color: #405747; font: 600 16px "Space Grotesk", sans-serif; }
   .empty-state p { margin: 0 auto 14px; color: #8a968d; font-size: 11px; line-height: 1.6; }
-  .empty-state code { color: #52765a; font-size: 10px; }
+  .empty-state .primary-link { margin-top: 2px; }
   @media (max-width: 760px) { .project-grid { grid-template-columns: 1fr; } }
-  @media (max-width: 560px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .summary-card:last-child { grid-column: span 2; } .card-footer { align-items: flex-start; flex-direction: column; } }
+  @media (max-width: 560px) {
+    .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .summary-card:last-child { grid-column: span 2; }
+    .card-footer { align-items: flex-start; flex-direction: column; }
+    .heading-actions { width: 100%; justify-content: space-between; }
+  }
 </style>

@@ -1,9 +1,12 @@
-"""Read-only API projections for the project list and project details."""
+"""Project list, creation, and detail API."""
+
+import json
+from http import HTTPStatus
 
 from accounts.decorators import api_login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 
 from projects.models import Project, ProjectStage
 
@@ -52,9 +55,60 @@ def _serialize_project(project: Project, *, include_stages: bool = False) -> dic
 
 
 @api_login_required
-@require_GET
+@require_http_methods(["GET", "POST"])
 def project_list(request):
-    """Return persisted projects and their aggregate progress."""
+    """List projects or create one with its default lifecycle stages."""
+    if request.method == "POST":
+        try:
+            payload = json.loads(request.body or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            payload = None
+
+        if not isinstance(payload, dict):
+            return JsonResponse(
+                {"detail": "Переданы некорректные данные."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        fields = {
+            "name": payload.get("name", ""),
+            "description": payload.get("description", ""),
+            "repository_url": payload.get("repository_url", ""),
+            "default_branch": payload.get("default_branch", "main"),
+        }
+        for field, value in fields.items():
+            if not isinstance(value, str):
+                return JsonResponse(
+                    {"detail": f"Поле {field} должно быть строкой."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            fields[field] = value.strip()
+
+        if not fields["name"]:
+            return JsonResponse(
+                {"detail": "Укажите название проекта."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        for field, max_length in (("name", 160), ("repository_url", 500), ("default_branch", 255)):
+            if len(fields[field]) > max_length:
+                return JsonResponse(
+                    {"detail": f"Поле {field} не должно превышать {max_length} символов."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+
+        project = Project.objects.create(
+            name=fields["name"],
+            description=fields["description"],
+            repository_url=fields["repository_url"],
+            default_branch=fields["default_branch"] or "main",
+        )
+        project = Project.objects.prefetch_related("stages__responsible_agent").get(pk=project.pk)
+        return JsonResponse(
+            {"project": _serialize_project(project, include_stages=True)},
+            status=HTTPStatus.CREATED,
+        )
+
     projects = Project.objects.prefetch_related("stages__responsible_agent").all()
     return JsonResponse({"projects": [_serialize_project(project) for project in projects]})
 

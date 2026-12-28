@@ -35,6 +35,59 @@ class ProjectApiTests(TestCase):
         self.assertEqual(stages[5].responsible_agent.slug, "developer")
         self.assertEqual(stages[7].responsible_agent.slug, "release")
 
+    def test_project_creation_api_creates_project_and_eight_stages(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "  Agent Forge  ",
+                "description": "AI development company",
+                "repository_url": "https://github.com/ogsvnv/agent-forge",
+                "default_branch": "develop",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        payload = response.json()["project"]
+        project = Project.objects.get(pk=payload["id"])
+        self.assertEqual(project.name, "Agent Forge")
+        self.assertEqual(project.description, "AI development company")
+        self.assertEqual(project.repository_url, "https://github.com/ogsvnv/agent-forge")
+        self.assertEqual(project.default_branch, "develop")
+        self.assertEqual(project.status, Project.Status.PLANNED)
+        self.assertEqual(len(payload["stages"]), 8)
+        self.assertEqual(project.stages.count(), 8)
+
+    def test_project_creation_api_defaults_empty_branch_to_main(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        self.assertEqual(response.json()["project"]["default_branch"], "main")
+
+    def test_project_creation_api_rejects_blank_name(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "   "},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_api_rejects_name_longer_than_model_limit(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "x" * 161},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
     def test_project_list_returns_persisted_projects(self):
         project = Project.objects.create(name="Agent Forge")
 
@@ -80,5 +133,14 @@ class ProjectApiAuthenticationTests(TestCase):
 
     def test_project_list_requires_login(self):
         response = self.client.get(reverse("projects-list"))
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+    def test_project_creation_requires_login(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Private project"},
+            content_type="application/json",
+        )
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
