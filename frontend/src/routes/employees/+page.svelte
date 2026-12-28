@@ -136,7 +136,7 @@
             <span class="task-count">Задач: <strong>{employee.tasks_count}</strong></span>
             <button type="button" class="duties-button" onclick={() => openDuties(employee)}>
               <span aria-hidden="true">{dutyIcons[employee.id] ?? "📄"}</span>
-              Инструкция
+              Обязанности
             </button>
           </div>
         </article>
@@ -150,7 +150,7 @@
     <div class="dialog-head">
       <div class="dialog-icon" aria-hidden="true">{dutyIcons[selectedEmployee.id] ?? "📄"}</div>
       <div>
-        <span class="eyebrow">ИНСТРУКЦИЯ СОТРУДНИКА</span>
+        <span class="eyebrow">ДОЛЖНОСТНЫЕ ОБЯЗАННОСТИ</span>
         <h2 id="duties-title">{selectedEmployee.name}</h2>
         <p>{selectedEmployee.role}</p>
       </div>
