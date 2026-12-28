@@ -3,9 +3,6 @@
 import json
 from http import HTTPStatus
 
-MAX_TASK_TITLE_LENGTH = 160
-MAX_TASK_DESCRIPTION_LENGTH = 5000
-
 from accounts.decorators import api_login_required
 from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
@@ -13,6 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
 
 from agents.models import AgentProfile, AgentTask
+
 
 
 def _parse_payload(request) -> dict | None:
