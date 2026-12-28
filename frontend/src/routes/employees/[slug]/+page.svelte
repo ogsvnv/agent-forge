@@ -19,6 +19,7 @@
     name: string;
     initials: string;
     role: string;
+    position_id: number | null;
     duties: string;
     instructions: string;
     avatar_url: string;
@@ -27,7 +28,9 @@
     is_on_vacation: boolean;
     tasks: EmployeeTask[];
   };
+  type Position = { id: number; name: string; workflow_key: string | null };
 
+  const NEW_POSITION = "__new__";
   let employee = $state<Employee | null>(null);
   let taskTitle = $state("");
   let taskDescription = $state("");
@@ -37,6 +40,19 @@
   let isSubmitting = $state(false);
   let isDismissing = $state(false);
   let isUpdatingVacation = $state(false);
+
+  let positions = $state<Position[]>([]);
+  let isEditing = $state(false);
+  let editName = $state("");
+  let editPositionId = $state("");
+  let editRole = $state("");
+  let editDuties = $state("");
+  let editInstructions = $state("");
+  let editAvatar = $state<File | null>(null);
+  let editAvatarPreview = $state("");
+  let removeEditAvatar = $state(false);
+  let profileError = $state("");
+  let isSavingProfile = $state(false);
 
   const employeeSlug = $derived(page.params.slug ?? "");
   const activeCount = $derived(
@@ -233,8 +249,126 @@
     }
   }
 
+  async function loadPositions(): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/positions/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) return;
+      const payload = (await response.json()) as { positions?: Position[] };
+      positions = payload.positions ?? [];
+    } catch {
+      positions = [];
+    }
+  }
+
+  function startEdit(): void {
+    if (!employee) return;
+    isEditing = true;
+    profileError = "";
+    editName = employee.name;
+    editPositionId = employee.position_id ? String(employee.position_id) : NEW_POSITION;
+    editRole = employee.role;
+    editDuties = employee.duties;
+    editInstructions = employee.instructions;
+    editAvatar = null;
+    editAvatarPreview = employee.avatar_url;
+    removeEditAvatar = false;
+  }
+
+  function cancelEdit(): void {
+    if (editAvatarPreview.startsWith("blob:")) URL.revokeObjectURL(editAvatarPreview);
+    isEditing = false;
+    editAvatar = null;
+    editAvatarPreview = "";
+    removeEditAvatar = false;
+    profileError = "";
+  }
+
+  function selectEditAvatar(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    profileError = "";
+
+    if (!file) {
+      editAvatar = null;
+      if (editAvatarPreview.startsWith("blob:")) URL.revokeObjectURL(editAvatarPreview);
+      editAvatarPreview = employee?.avatar_url ?? "";
+      removeEditAvatar = false;
+      return;
+    }
+
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      profileError = "Выберите изображение PNG, JPEG или WEBP.";
+      input.value = "";
+      editAvatar = null;
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      profileError = "Размер изображения не должен превышать 2 МБ.";
+      input.value = "";
+      editAvatar = null;
+      return;
+    }
+
+    if (editAvatarPreview.startsWith("blob:")) URL.revokeObjectURL(editAvatarPreview);
+    editAvatar = file;
+    editAvatarPreview = URL.createObjectURL(file);
+    removeEditAvatar = false;
+  }
+
+  async function saveProfile(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!employee || isSavingProfile) return;
+    profileError = "";
+    if (!editName.trim() || (editPositionId === NEW_POSITION && !editRole.trim())) {
+      profileError = "Укажите имя и должность сотрудника.";
+      return;
+    }
+    isSavingProfile = true;
+
+    try {
+      const formData = new FormData();
+      formData.set("name", editName.trim());
+      formData.set("duties", editDuties);
+      formData.set("instructions", editInstructions);
+      if (editPositionId === NEW_POSITION) {
+        formData.set("role", editRole.trim());
+      } else {
+        formData.set("position_id", editPositionId);
+      }
+      if (editAvatar) formData.set("avatar", editAvatar);
+      if (removeEditAvatar && !editAvatar) formData.set("remove_avatar", "true");
+
+      const response = await fetch("/api/v1/agents/" + employee.id + "/", {
+        method: "PATCH",
+        headers: {
+          Accept: "application/json",
+          "X-CSRFToken": csrfToken()
+        },
+        body: formData
+      });
+      const payload = (await response.json()) as { agent?: Employee; detail?: string };
+      if (!response.ok || !payload.agent) {
+        throw new Error(payload.detail || "Не удалось сохранить профиль.");
+      }
+      employee = payload.agent;
+      isEditing = false;
+      editAvatar = null;
+      editAvatarPreview = "";
+      removeEditAvatar = false;
+      notice = "Профиль сотрудника обновлён.";
+    } catch (error) {
+      profileError = error instanceof Error ? error.message : "Ошибка сохранения профиля.";
+    } finally {
+      isSavingProfile = false;
+    }
+  }
+
   onMount(() => {
     void loadEmployee(employeeSlug);
+    void loadPositions();
   });
 </script>
 
@@ -258,6 +392,9 @@
       <p>{employee.role}</p>
     </div>
     <div class="profile-actions">
+      <button class="edit-button" type="button" onclick={startEdit} disabled={isEditing}>
+        ✎ Редактировать
+      </button>
       <button
         class={employee.is_on_vacation ? "vacation-button vacation-active" : "vacation-button"}
         type="button"
@@ -287,6 +424,71 @@
   {#if loadError}<div class="notice error" role="alert">{loadError}</div>{/if}
   {#if notice}<div class="notice success" role="status">{notice}</div>{/if}
 
+  {#if isEditing}
+    <section class="panel edit-panel">
+      <div class="section-heading">
+        <div>
+          <h2>Редактирование профиля</h2>
+          <p>Изменения применяются сразу, включая аватар и должность.</p>
+        </div>
+      </div>
+      {#if profileError}<div class="notice error" role="alert">{profileError}</div>{/if}
+      <form class="edit-form" onsubmit={saveProfile}>
+        <div class="edit-identity">
+          {#if editAvatarPreview}
+            <img class="employee-avatar" src={editAvatarPreview} alt={"Аватар " + editName} />
+          {:else}
+            <span class="employee-avatar initials">{employee.initials}</span>
+          {/if}
+          <div class="edit-avatar-fields">
+            <label>
+              Аватар
+              <input type="file" accept="image/png,image/jpeg,image/webp" onchange={selectEditAvatar} />
+            </label>
+            <label class="remove-avatar">
+              <input type="checkbox" bind:checked={removeEditAvatar} /> Убрать аватар
+            </label>
+          </div>
+        </div>
+        <label>
+          Имя
+          <input bind:value={editName} maxlength="80" required />
+        </label>
+        <label>
+          Должность
+          <select bind:value={editPositionId} onchange={() => { if (editPositionId !== NEW_POSITION) editRole = positions.find((p) => String(p.id) === editPositionId)?.name ?? editRole; }}>
+            {#each positions as position (position.id)}
+              <option value={String(position.id)}>{position.name}</option>
+            {/each}
+            <option value={NEW_POSITION}>Новая должность…</option>
+          </select>
+        </label>
+        {#if editPositionId === NEW_POSITION}
+          <label>
+            Название должности
+            <input bind:value={editRole} maxlength="100" required />
+          </label>
+        {/if}
+        <label>
+          Должностные обязанности
+          <textarea bind:value={editDuties} rows="4" maxlength="50000"></textarea>
+        </label>
+        <label>
+          Инструкция (Markdown)
+          <textarea bind:value={editInstructions} rows="10" maxlength="50000"></textarea>
+        </label>
+        <div class="form-footer">
+          <small>Имя, должность, обязанности, инструкция и аватар сохраняются в профиле.</small>
+          <div class="edit-actions">
+            <button type="button" class="cancel-button" onclick={cancelEdit}>Отмена</button>
+            <button type="submit" class="primary-link" disabled={isSavingProfile || !editName.trim()}>
+              {isSavingProfile ? "Сохраняем…" : "Сохранить"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+  {:else}
   <section class="panel employee-overview">
     <div class="employee-identity">
       {#if employee.avatar_url}
@@ -316,6 +518,7 @@
       {/if}
     </div>
   </section>
+  {/if}
 
   <section class="task-stats" aria-label="Статистика задач сотрудника">
     <article class="panel stat-card"><span>Всего задач</span><strong>{employee.tasks.length}</strong></article>
@@ -404,6 +607,21 @@
 
 <style>
   .profile-actions { display: flex; align-items: center; gap: 12px; }
+  .edit-button { min-height: 37px; padding: 0 13px; border: 1px solid #d9e6d7; border-radius: 9px; color: #4f7457; background: #f4faf2; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
+  .edit-button:hover { border-color: #a9c6a8; background: #edf6e9; }
+  .edit-button:disabled { cursor: wait; opacity: .6; }
+  .edit-panel { padding: 20px; }
+  .edit-form { display: grid; gap: 13px; }
+  .edit-form label { display: grid; gap: 6px; color: #68786d; font-size: 10px; font-weight: 650; }
+  .edit-form select { min-height: 40px; padding: 0 11px; border: 1px solid #e0e7df; border-radius: 8px; background: #fbfcfa; color: #35483b; font: inherit; font-size: 11px; }
+  .edit-form input[type="file"] { padding: 8px 11px; }
+  .edit-identity { display: flex; align-items: center; gap: 15px; }
+  .edit-avatar-fields { display: grid; gap: 8px; }
+  .remove-avatar { display: flex !important; align-items: center; gap: 7px; }
+  .remove-avatar input { width: auto; min-height: 0; }
+  .edit-actions { display: flex; align-items: center; gap: 10px; }
+  .cancel-button { min-height: 37px; padding: 0 13px; border: 1px solid #e0e7df; border-radius: 9px; color: #68786d; background: #fff; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
+  .cancel-button:hover { border-color: #c3d2c4; }
   .vacation-button { min-height: 37px; padding: 0 13px; border: 1px solid #d9e6d7; border-radius: 9px; color: #4f7457; background: #f4faf2; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
   .vacation-button:hover { border-color: #a9c6a8; background: #edf6e9; }
   .vacation-button.vacation-active { color: #8a6532; border-color: #ead9b8; background: #fff9ed; }

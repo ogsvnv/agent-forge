@@ -5,6 +5,7 @@ from http import HTTPStatus
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 
@@ -23,6 +24,15 @@ class AgentDirectoryApiTests(TestCase):
             )
         )
         self.agent = AgentProfile.objects.get(slug="developer")
+
+    def _patch_multipart(self, agent_slug, data):
+        # Client.patch() does not encode dict data as multipart, so build the
+        # body manually like a browser FormData submission would.
+        return self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": agent_slug}),
+            data=encode_multipart(BOUNDARY, data),
+            content_type=MULTIPART_CONTENT,
+        )
 
     def test_director_is_included_in_default_employee_directory(self):
         director = AgentProfile.objects.get(slug="director")
@@ -265,6 +275,140 @@ class AgentDirectoryApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.agent.refresh_from_db()
         self.assertFalse(self.agent.is_on_vacation)
+
+    def test_director_profile_can_be_edited(self):
+        director = AgentProfile.objects.get(slug="director")
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": director.slug}),
+            data={
+                "name": "Главный директор",
+                "duties": "Руководит всей компанией.",
+                "instructions": "# Директор\n\nПланирует работу команды.",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        director.refresh_from_db()
+        self.assertEqual(director.name, "Главный директор")
+        self.assertEqual(director.initials, "ГД")
+        self.assertEqual(director.duties, "Руководит всей компанией.")
+        self.assertIn("# Директор", director.instructions)
+        self.assertEqual(response.json()["agent"]["name"], "Главный директор")
+
+    def test_employee_profile_can_change_position_by_id(self):
+        position = AgentPosition.objects.get(workflow_key="reviewer")
+
+        response = self._patch_multipart(self.agent.slug, {"position_id": str(position.pk)})
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.agent.position_id, position.pk)
+        self.assertEqual(self.agent.role, position.name)
+        self.assertEqual(response.json()["agent"]["position_workflow_key"], "reviewer")
+
+    def test_employee_profile_can_create_new_position_by_role(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"role": "Новый специалист"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.agent.role, "Новый специалист")
+        self.assertEqual(self.agent.position.name, "Новый специалист")
+        self.assertIsNone(self.agent.position.workflow_key)
+
+    def test_employee_profile_avatar_can_be_replaced_and_removed(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"\x89PNG\r\n\x1a\n" + b"0" * 24,
+            content_type="image/png",
+        )
+
+        response = self._patch_multipart(self.agent.slug, {"avatar": avatar})
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        avatar_name = self.agent.avatar.name
+        avatar_storage = self.agent.avatar.storage
+        self.assertTrue(avatar_name.startswith("employee-avatars/"))
+        self.assertTrue(response.json()["agent"]["avatar_url"].endswith(".png"))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._patch_multipart(self.agent.slug, {"remove_avatar": "true"})
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.avatar)
+        self.assertEqual(self.agent.avatar_url, "")
+        self.assertEqual(response.json()["agent"]["avatar_url"], "")
+        self.assertFalse(avatar_storage.exists(avatar_name))
+
+    def test_profile_edit_rejects_bad_avatar(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"not-an-image",
+            content_type="image/png",
+        )
+
+        response = self._patch_multipart(self.agent.slug, {"avatar": avatar})
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.avatar)
+
+    def test_profile_edit_rejects_unknown_position_and_empty_name(self):
+        response = self._patch_multipart(self.agent.slug, {"position_id": "999999"})
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"name": "   "},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+
+    def test_profile_edit_accepts_urlencoded_patch(self):
+        position = AgentPosition.objects.get(workflow_key="reviewer")
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data=f"position_id={position.pk}",
+            content_type="application/x-www-form-urlencoded",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.agent.position_id, position.pk)
+        self.assertEqual(self.agent.role, position.name)
+
+    def test_rejected_profile_edit_does_not_create_position(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"not-an-image",
+            content_type="image/png",
+        )
+        positions_before = AgentPosition.objects.count()
+
+        response = self._patch_multipart(
+            self.agent.slug, {"role": "Должность-сирота", "avatar": avatar}
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(AgentPosition.objects.count(), positions_before)
+        self.assertFalse(AgentPosition.objects.filter(name="Должность-сирота").exists())
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"role": "Должность-сирота", "duties": "x" * 50001},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(AgentPosition.objects.count(), positions_before)
 
     def test_agent_detail_returns_profile_and_tasks(self):
         task = AgentTask.objects.create(
