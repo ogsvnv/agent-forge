@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { page } from "$app/state";
-  import { renderMarkdown } from "$lib/markdown";
+  import { renderMarkdown } from "../../../lib/markdown";
 
   type TaskStatus = "pending" | "in_progress" | "completed";
   type EmployeeTask = {
