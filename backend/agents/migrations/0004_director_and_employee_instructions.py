@@ -3,7 +3,6 @@
 from django.db import migrations, models
 
 
-
 DEFAULT_INSTRUCTIONS = {
     "director": (
         "# Директор\n\n"
