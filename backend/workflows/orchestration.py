@@ -550,14 +550,10 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             assignment_message = (
                 f"{agent.name} получил задачу «{step.title}»."
                 if task is not None
-                else (
-                    f"{agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
-                )
+                else f"{agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
             )
             if task is not None and task.project_id:
-                assignment_message = (
-                    f"{assignment_message} Проект: «{task.project.name}»."
-                )
+                assignment_message = f"{assignment_message} Проект: «{task.project.name}»."
             record_workflow_event(
                 step_id=step.pk,
                 source=WorkflowEvent.Source.SYSTEM,

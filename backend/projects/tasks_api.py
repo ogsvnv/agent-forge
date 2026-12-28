@@ -271,9 +271,7 @@ def task_list(request):  # noqa: PLR0911
 def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     """Update or delete a company-wide project task."""
     task = get_object_or_404(
-        ProjectTask.objects.select_related(
-            "project", "position", "executor", "workflow_step"
-        ),
+        ProjectTask.objects.select_related("project", "position", "executor", "workflow_step"),
         pk=task_id,
     )
     workflow_step = _get_workflow_step(task)
