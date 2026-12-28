@@ -3,6 +3,9 @@
 import json
 from http import HTTPStatus
 
+MAX_TASK_TITLE_LENGTH = 160
+MAX_TASK_DESCRIPTION_LENGTH = 5000
+
 from accounts.decorators import api_login_required
 from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
@@ -99,9 +102,17 @@ def agent_task_list(request, agent_slug):
             {"detail": "Укажите название задачи."},
             status=HTTPStatus.BAD_REQUEST,
         )
-    if len(title) > 160 or len(description) > 5000:
+    if (
+        len(title) > MAX_TASK_TITLE_LENGTH
+        or len(description) > MAX_TASK_DESCRIPTION_LENGTH
+    ):
         return JsonResponse(
-            {"detail": "Название не должно превышать 160, а описание — 5000 символов."},
+            {
+                "detail": (
+                    f"Название не должно превышать {MAX_TASK_TITLE_LENGTH}, "
+                    f"а описание — {MAX_TASK_DESCRIPTION_LENGTH} символов."
+                )
+            },
             status=HTTPStatus.BAD_REQUEST,
         )
 

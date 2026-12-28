@@ -1,7 +1,8 @@
 """Add employee duties, avatars, HR, and personal task tracking."""
 
-from django.db import migrations, models
 import django.db.models.deletion
+
+from django.db import migrations, models
 
 
 DEFAULT_DUTIES = {
