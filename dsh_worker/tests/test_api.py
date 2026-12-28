@@ -77,7 +77,7 @@ def test_worker_api_client_does_not_retry_client_errors(monkeypatch):
         409,
         "Conflict",
         {},
-        BytesIO(b'{"detail":"lease lost"}'),
+        BytesIO(b'{"detail":"lease lost","code":"lease_lost"}'),
     )
     with (
         patch("dsh_worker.api.urlopen", side_effect=error) as urlopen,
@@ -86,4 +86,5 @@ def test_worker_api_client_does_not_retry_client_errors(monkeypatch):
         client.heartbeat(step_id="step-1", worker_id="worker-1")
 
     assert raised.value.status_code == HTTPStatus.CONFLICT
+    assert raised.value.code == "lease_lost"
     urlopen.assert_called_once()

@@ -14,6 +14,7 @@ from typing import Any
 from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
 
+from dsh_worker.api import WorkerApiError
 from dsh_worker.celery import app
 from dsh_worker.events import report_event, report_heartbeat
 
@@ -21,11 +22,19 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_INTERVAL_SECONDS = int(
     os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
 )
+API_RETRY_DELAY_SECONDS = 5
+API_MAX_RETRIES = 10
 if HEARTBEAT_INTERVAL_SECONDS <= 0:
     raise RuntimeError("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
 
 
-def _report_failure(step_id: str, worker_id: str, task_id: str, message: str) -> None:
+def _report_failure(
+    step_id: str,
+    worker_id: str,
+    task_id: str,
+    message: str,
+    task: Any,
+) -> None:
     """Try to report a task failure without masking the original exception."""
     try:
         report_event(
@@ -35,6 +44,15 @@ def _report_failure(step_id: str, worker_id: str, task_id: str, message: str) ->
             event_id=f"{task_id}:{worker_id}:failed",
             worker_id=worker_id,
         )
+    except WorkerApiError as exc:
+        if exc.status_code is None or exc.status_code >= 500:
+            raise task.retry(
+                exc=exc,
+                countdown=API_RETRY_DELAY_SECONDS,
+                max_retries=API_MAX_RETRIES,
+            )
+        if exc.code not in {"lease_lost", "step_terminal"}:
+            logger.exception("Unable to report DSH failure for step %s", step_id)
     except Exception:
         logger.exception("Unable to report DSH failure for step %s", step_id)
 
@@ -265,12 +283,27 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             payload=payload,
         )
         return payload
+    except WorkerApiError as exc:
+        if exc.code == "lease_lost":
+            logger.info("DSH worker lost ownership of step %s", step_uuid)
+            return {"status": "lease_lost"}
+        if exc.code == "step_terminal":
+            logger.info("DSH step %s is already terminal", step_uuid)
+            return {"status": "already_terminal"}
+        if exc.status_code is None or exc.status_code >= 500:
+            raise self.retry(
+                exc=exc,
+                countdown=API_RETRY_DELAY_SECONDS,
+                max_retries=API_MAX_RETRIES,
+            )
+        raise
     except SoftTimeLimitExceeded:
         _report_failure(
             str(step_uuid),
             worker_id,
             task_id,
             "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
+            self,
         )
         raise
     except Exception as exc:
@@ -279,6 +312,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             worker_id,
             task_id,
             f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
+            self,
         )
         raise
     finally:

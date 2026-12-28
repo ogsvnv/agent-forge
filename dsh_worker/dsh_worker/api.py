@@ -13,9 +13,15 @@ MAX_REQUEST_ATTEMPTS = 3
 class WorkerApiError(RuntimeError):
     """Raised when the Django worker API rejects a request or is unavailable."""
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        code: str | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 class WorkerApiClient:
@@ -58,12 +64,18 @@ class WorkerApiClient:
                 return result
             except HTTPError as exc:
                 try:
-                    details = json.loads(exc.read()).get(
-                        "detail", "Worker API request failed."
-                    )
-                except (json.JSONDecodeError, AttributeError):
+                    error_payload = json.loads(exc.read())
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    error_payload = {}
+                if isinstance(error_payload, dict):
+                    details = error_payload.get("detail", "Worker API request failed.")
+                    error_code = error_payload.get("code")
+                else:
                     details = "Worker API request failed."
-                error = WorkerApiError(str(details), status_code=exc.code)
+                    error_code = None
+                error = WorkerApiError(
+                    str(details), status_code=exc.code, code=error_code
+                )
                 if (
                     exc.code < HTTPStatus.INTERNAL_SERVER_ERROR
                     or attempt == MAX_REQUEST_ATTEMPTS - 1
