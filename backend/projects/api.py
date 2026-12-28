@@ -7,6 +7,7 @@ from accounts.decorators import api_login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
+from workflows.orchestration import normalize_github_repository_url
 
 from projects.models import Project, ProjectStage
 
@@ -56,7 +57,7 @@ def _serialize_project(project: Project, *, include_stages: bool = False) -> dic
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def project_list(request):
+def project_list(request):  # noqa: PLR0911
     """List projects or create one with its default lifecycle stages."""
     if request.method == "POST":
         try:
@@ -89,6 +90,11 @@ def project_list(request):
                 {"detail": "Укажите название проекта."},
                 status=HTTPStatus.BAD_REQUEST,
             )
+        if fields["repository_url"]:
+            try:
+                normalize_github_repository_url(fields["repository_url"])
+            except ValueError as error:
+                return JsonResponse({"detail": str(error)}, status=HTTPStatus.BAD_REQUEST)
 
         for field, max_length in (("name", 160), ("repository_url", 500), ("default_branch", 255)):
             if len(fields[field]) > max_length:

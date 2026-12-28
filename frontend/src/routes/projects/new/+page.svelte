@@ -123,7 +123,7 @@
         maxlength="500"
         placeholder="https://github.com/owner/repository или git@github.com:owner/repository.git"
       />
-      <small>Можно указать HTTPS- или SSH-адрес репозитория.</small>
+      <small>Необязательно. Если оставить пустым, Project Manager создаст приватный репозиторий с README.md.</small>
     </label>
 
     <label>
@@ -134,8 +134,8 @@
     <div class="workflow-note field-wide">
       <span class="note-icon">✓</span>
       <div>
-        <strong>Проект будет подготовлен к работе</strong>
-        <p>Автоматически создадутся восемь этапов. Проект получит статус «Запланирован».</p>
+        <strong>Project Manager автоматически начнёт работу</strong>
+        <p>После создания запустится последовательная работа Project Manager, Architect, Developer, Reviewer, QA Engineer и Release Manager.</p>
       </div>
     </div>
 

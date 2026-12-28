@@ -1,6 +1,7 @@
 """Tests for project management and its eight persisted stages."""
 
 from http import HTTPStatus
+from unittest.mock import patch
 
 from agents.models import AgentProfile
 from django.contrib.auth import get_user_model
@@ -61,7 +62,10 @@ class ProjectApiTests(TestCase):
     def test_project_creation_api_defaults_empty_branch_to_main(self):
         response = self.client.post(
             reverse("projects-list"),
-            data={"name": "Agent Forge"},
+            data={
+                "name": "Agent Forge",
+                "repository_url": "git@github.com:owner/repository.git",
+            },
             content_type="application/json",
         )
 
@@ -71,12 +75,54 @@ class ProjectApiTests(TestCase):
     def test_project_creation_api_rejects_blank_name(self):
         response = self.client.post(
             reverse("projects-list"),
-            data={"name": "   "},
+            data={
+                "name": "   ",
+                "repository_url": "git@github.com:owner/repository.git",
+            },
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_api_allows_empty_github_repository(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        self.assertEqual(project.repository_url, "")
+        self.assertEqual(project.default_branch, "main")
+        self.assertEqual(project.stages.count(), 8)
+
+    def test_project_creation_api_rejects_non_github_repository_url(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "Agent Forge",
+                "repository_url": "https://gitlab.com/owner/repository",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_creates_associated_workflow(self):
+        with (
+            patch("workflows.tasks.dispatch_project_workflows.delay") as dispatch,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            project = Project.objects.create(
+                name="Workflow lifecycle",
+                repository_url="git@github.com:owner/repository.git",
+            )
+
+        self.assertEqual(project.workflow_run.status, "queued")
+        dispatch.assert_called_once_with()
 
     def test_project_creation_api_rejects_name_longer_than_model_limit(self):
         response = self.client.post(

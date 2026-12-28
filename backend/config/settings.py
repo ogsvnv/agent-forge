@@ -100,6 +100,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "health.tasks.heartbeat",
         "schedule": 60.0,
     },
+    "project-workflow-dispatcher": {
+        "task": "workflows.tasks.dispatch_project_workflows",
+        "schedule": 30.0,
+    },
 }
 
 LANGUAGE_CODE = "ru-ru"

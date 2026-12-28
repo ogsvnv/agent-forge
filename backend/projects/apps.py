@@ -8,3 +8,7 @@ class ProjectsConfig(AppConfig):
 
     default_auto_field = "django.db.models.BigAutoField"
     name = "projects"
+
+    def ready(self) -> None:
+        """Register project lifecycle hooks."""
+        from projects import signals  # noqa: F401, PLC0415

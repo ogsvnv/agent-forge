@@ -1,4 +1,4 @@
-"""Celery task used to persist events from the external DSH worker."""
+"""Celery tasks for workflow dispatch and DSH event persistence."""
 
 from typing import Any
 
@@ -6,6 +6,14 @@ from celery import shared_task
 
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent
+
+
+@shared_task(name="workflows.tasks.dispatch_project_workflows")
+def dispatch_project_workflows() -> int:
+    """Dispatch the next available employee steps for active project workflows."""
+    from workflows.orchestration import dispatch_ready_project_steps  # noqa: PLC0415
+
+    return dispatch_ready_project_steps()
 
 
 @shared_task(name="workflows.tasks.consume_dsh_event")

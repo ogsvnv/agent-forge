@@ -8,10 +8,16 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
+from projects.models import Project, ProjectStage
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.orchestration import (
+    dispatch_ready_project_steps,
+    normalize_github_repository_url,
+)
+from workflows.pipeline import PROJECT_PIPELINE
 from workflows.signals import on_task_postrun, on_task_prerun
 
 
@@ -226,6 +232,248 @@ class WorkflowStepConstraintTests(TestCase):
                 key="review",
                 title="Второе ревью",
             )
+
+
+class ProjectWorkflowOrchestrationTests(TestCase):
+    """Verify project workflow dispatch, handoff context, and quality gates."""
+
+    def setUp(self):
+        self.project = Project.objects.create(
+            name="Agent Forge automation",
+            description="Build an AI development company.",
+            repository_url="https://github.com/ogsvnv/agent-forge",
+            default_branch="main",
+        )
+        self.run = self.project.workflow_run
+
+    @staticmethod
+    def _enqueue(**kwargs):
+        return kwargs["task_id"]
+
+    def _dispatch_one(self):
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ):
+            return dispatch_ready_project_steps()
+
+    def _complete(self, step, result):
+        return record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message=result[:500],
+            payload={
+                "result": result,
+                "branch": f"agent-forge/workflow-{step.pk}",
+                "commit_sha": f"commit-{step.key}",
+            },
+            external_id=f"pipeline:{step.pk}:completed",
+        )
+
+    def test_first_project_step_is_assigned_to_project_manager(self):
+        self.assertEqual(self._dispatch_one(), 1)
+
+        step = self.run.steps.get()
+        self.assertEqual(step.key, "intake")
+        self.assertEqual(step.agent.slug, "project-manager")
+        self.assertEqual(step.base_branch, "main")
+        self.assertIn("Build an AI development company.", step.prompt)
+        self.assertEqual(step.celery_task_id, f"workflow-step-{step.pk}")
+        self.assertTrue(
+            WorkflowEvent.objects.filter(
+                step=step,
+                source=WorkflowEvent.Source.SYSTEM,
+                event_type="step.assigned",
+            ).exists()
+        )
+
+    def test_architect_receives_project_manager_result_and_branch(self):
+        self._dispatch_one()
+        intake = self.run.steps.get(key="intake")
+        self._complete(intake, "Цель и критерии приёмки проекта.")
+
+        self.assertEqual(self._dispatch_one(), 1)
+        architect = self.run.steps.get(key="architecture")
+        self.assertEqual(architect.agent.slug, "architect")
+        self.assertEqual(architect.base_branch, f"agent-forge/workflow-{intake.pk}")
+        self.assertIn("Цель и критерии приёмки проекта.", architect.prompt)
+
+    def test_pipeline_dispatches_all_employees_and_completes_project(self):
+        results = {
+            "intake": "Требования и критерии приёмки подготовлены.",
+            "architecture": "Архитектура и технический план подготовлены.",
+            "planning": "План работ и задачи разработчика подготовлены.",
+            "implementation": "Изменения реализованы, тесты разработчика выполнены.",
+            "review": "REVIEW_RESULT: APPROVED\nБлокирующих замечаний нет.",
+            "testing": "TEST_RESULT: PASSED\nАвтоматические проверки завершились успешно.",
+            "release": "Итоговый отчёт подготовлен.",
+        }
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ):
+            for definition in PROJECT_PIPELINE:
+                self.assertEqual(dispatch_ready_project_steps(), 1)
+                step = self.run.steps.get(key=definition.key)
+                self.assertEqual(step.agent.slug, definition.agent_slug)
+                self._complete(step, results[definition.key])
+
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.SUCCEEDED)
+        self.assertEqual(self.project.status, Project.Status.COMPLETED)
+        self.assertEqual(self.run.steps.count(), len(PROJECT_PIPELINE))
+        self.assertEqual(
+            list(self.project.stages.values_list("status", flat=True)),
+            [ProjectStage.Status.COMPLETED] * 8,
+        )
+
+    def test_review_without_explicit_approval_stops_pipeline(self):
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ):
+            for key in ("intake", "architecture", "planning", "implementation", "review"):
+                self.assertEqual(dispatch_ready_project_steps(), 1)
+                step = self.run.steps.get(key=key)
+                result = (
+                    "REVIEW_RESULT: CHANGES_REQUIRED\nОбнаружены блокирующие замечания."
+                    if key == "review"
+                    else f"Результат этапа {key}."
+                )
+                self._complete(step, result)
+
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        review = self.run.steps.get(key="review")
+        self.assertEqual(review.status, WorkflowStep.Status.FAILED)
+        self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
+        self.assertEqual(self.project.status, Project.Status.ON_HOLD)
+        self.assertFalse(self.run.steps.filter(key="testing").exists())
+        self.assertEqual(
+            self.project.stages.get(number=7).status,
+            ProjectStage.Status.BLOCKED,
+        )
+
+    def test_review_without_result_payload_fails_closed(self):
+        reviewer = AgentProfile.objects.get(slug="reviewer")
+        step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=reviewer,
+            key="review",
+            title="Проверить изменения",
+            sequence=50,
+        )
+
+        event = record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="DSH завершил ревью без отчёта.",
+            external_id="review-missing-result",
+        )
+
+        step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(event.event_type, "step.failed")
+        self.assertEqual(step.status, WorkflowStep.Status.FAILED)
+        self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
+        self.assertEqual(self.project.status, Project.Status.ON_HOLD)
+        self.assertFalse(self.run.steps.filter(key="release").exists())
+
+    def test_qa_without_result_payload_fails_closed(self):
+        tester = AgentProfile.objects.get(slug="tester")
+        step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=tester,
+            key="testing",
+            title="Проверить качество",
+            sequence=60,
+        )
+
+        event = record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="DSH завершил QA без отчёта.",
+            external_id="qa-missing-result",
+        )
+
+        step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(event.event_type, "step.failed")
+        self.assertEqual(step.status, WorkflowStep.Status.FAILED)
+        self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
+        self.assertEqual(self.project.status, Project.Status.ON_HOLD)
+
+    def test_project_without_repository_dispatches_project_manager_to_create_one(self):
+        project = self.project
+        project.repository_url = ""
+        project.save(update_fields=("repository_url",))
+        run = self.run
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+
+        step = run.steps.get(key="intake")
+        self.assertEqual(step.agent.slug, "project-manager")
+        self.assertEqual(enqueue.call_args.kwargs["repository_url"], "")
+        self.assertTrue(enqueue.call_args.kwargs["create_repository"])
+        self.assertEqual(enqueue.call_args.kwargs["project_id"], str(project.pk))
+        self.assertEqual(enqueue.call_args.kwargs["project_name"], project.name)
+        run.refresh_from_db()
+        self.assertEqual(run.status, WorkflowRun.Status.RUNNING)
+
+    def test_repository_created_event_persists_url_and_default_branch(self):
+        project = self.project
+        project.repository_url = ""
+        project.save(update_fields=("repository_url",))
+        run = self.run
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=self._enqueue,
+        ):
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+        step = run.steps.get(key="intake")
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="repository.created",
+            message="Создан приватный GitHub-репозиторий и README.md.",
+            payload={
+                "repository_url": "https://github.com/ogsvnv/project-without-repository",
+                "ssh_url": "git@github.com:ogsvnv/project-without-repository.git",
+                "default_branch": "master",
+            },
+            external_id="repository-created-1",
+        )
+
+        project.refresh_from_db()
+        self.assertEqual(
+            project.repository_url,
+            "https://github.com/ogsvnv/project-without-repository",
+        )
+        self.assertEqual(project.default_branch, "master")
+
+    def test_github_repository_urls_are_normalized_to_ssh(self):
+        self.assertEqual(
+            normalize_github_repository_url("https://github.com/owner/repository"),
+            "git@github.com:owner/repository.git",
+        )
+        self.assertEqual(
+            normalize_github_repository_url("ssh://git@github.com/owner/repository.git"),
+            "git@github.com:owner/repository.git",
+        )
+        with self.assertRaises(ValueError):
+            normalize_github_repository_url("https://gitlab.com/owner/repository")
 
 
 class DshDispatchTests(TestCase):

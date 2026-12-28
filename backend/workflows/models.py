@@ -19,6 +19,13 @@ class WorkflowRun(models.Model):
         CANCELLED = "cancelled", "Отменён"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.OneToOneField(
+        "projects.Project",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="workflow_run",
+    )
     title = models.CharField(max_length=200)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -51,6 +58,9 @@ class WorkflowStep(models.Model):
     key = models.SlugField(max_length=40)
     title = models.CharField(max_length=200)
     last_message = models.TextField(blank=True)
+    prompt = models.TextField(blank=True)
+    base_branch = models.CharField(max_length=255, default="main")
+    result = models.TextField(blank=True)
     sequence = models.PositiveSmallIntegerField(default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
     celery_task_id = models.CharField(max_length=255, blank=True)

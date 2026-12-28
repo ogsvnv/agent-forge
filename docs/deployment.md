@@ -29,6 +29,12 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Скопируйте полученный секрет в `DJANGO_SECRET_KEY` в `.env`. Обязательно замените `POSTGRES_PASSWORD` на отдельный длинный пароль. Файл `.env` не должен попадать в Git.
 
+Для автоматического создания приватных GitHub-репозиториев добавьте в `.env` переменную `GITHUB_TOKEN`. Для fine-grained token включите разрешение репозитория `Administration: Read and write` и предоставьте доступ к нужному аккаунту. `GITHUB_TOKEN` используется только для GitHub API при создании репозитория; перед запуском модели worker удаляет токен из окружения DSH. Отдельно настройте `GITHUB_SSH_PRIVATE_KEY`: он нужен для `git clone` и `git push` в созданный приватный репозиторий. После изменения переменных перезапустите `dsh-worker`:
+
+```bash
+docker compose up -d --force-recreate dsh-worker
+```
+
 Для доступа через SSH-туннель оставьте `APP_BIND_ADDRESS=127.0.0.1`. На сервере добавьте реальный домен или IP в `DJANGO_ALLOWED_HOSTS`. Если используется внешний HTTPS reverse proxy, укажите origin в `CSRF_TRUSTED_ORIGINS` и включите:
 
 ```dotenv
