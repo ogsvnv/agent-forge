@@ -350,6 +350,7 @@ def execute_workflow_step(  # noqa: PLR0913, PLR0915
             "branch": branch_name,
             "commit_sha": commit_sha,
             "workspace": str(repository),
+            "result": final_response[:20000],
         }
         report_event(
             step_id=str(step_uuid),

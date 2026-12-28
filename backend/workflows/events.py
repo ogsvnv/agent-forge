@@ -9,7 +9,9 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
 
+from projects.models import Project, ProjectStage
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,7 @@ EVENT_STATUS = {
 }
 
 EVENT_MESSAGES = {
+    "step.assigned": "Сотрудник получил новую задачу.",
     "task.started": "Celery начал выполнение этапа.",
     "dsh.started": "DSH начал работу.",
     "dsh.progress": "DSH сообщил о ходе выполнения.",
@@ -75,19 +78,29 @@ def _broadcast_office_change(event_data: dict[str, Any]) -> None:
 
 
 def _update_run_status(run: WorkflowRun) -> None:
-    statuses = list(run.steps.values_list("status", flat=True))
+    steps = list(run.steps.values_list("key", "status"))
+    statuses = [status for _, status in steps]
     if not statuses:
         status = WorkflowRun.Status.QUEUED
     elif WorkflowStep.Status.FAILED in statuses:
         status = WorkflowRun.Status.FAILED
-    elif all(value == WorkflowStep.Status.SUCCEEDED for value in statuses):
-        status = WorkflowRun.Status.SUCCEEDED
-    elif all(value in TERMINAL_STEP_STATUSES for value in statuses):
+    elif all(value == WorkflowStep.Status.CANCELLED for value in statuses):
         status = WorkflowRun.Status.CANCELLED
     elif any(
         value in (WorkflowStep.Status.REVIEW, WorkflowStep.Status.WAITING) for value in statuses
     ):
         status = WorkflowRun.Status.WAITING
+    elif run.project_id:
+        successful_keys = {
+            key for key, value in steps if value == WorkflowStep.Status.SUCCEEDED
+        }
+        status = (
+            WorkflowRun.Status.SUCCEEDED
+            if PROJECT_PIPELINE_KEYS.issubset(successful_keys)
+            else WorkflowRun.Status.RUNNING
+        )
+    elif all(value == WorkflowStep.Status.SUCCEEDED for value in statuses):
+        status = WorkflowRun.Status.SUCCEEDED
     elif WorkflowStep.Status.RUNNING in statuses:
         status = WorkflowRun.Status.RUNNING
     else:
@@ -96,6 +109,63 @@ def _update_run_status(run: WorkflowRun) -> None:
     if run.status != status:
         run.status = status
         run.save(update_fields=("status", "updated_at"))
+
+
+def _schedule_project_dispatch() -> None:
+    """Wake the dispatcher after a project step reaches a terminal state."""
+    from workflows.tasks import dispatch_project_workflows
+
+    try:
+        dispatch_project_workflows.delay()
+    except Exception:
+        logger.exception("Unable to schedule the next project workflow step")
+
+
+def _sync_project_stages(step: WorkflowStep, target_status: str, message: str) -> None:
+    """Reflect a workflow employee step on its corresponding project stages."""
+    spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
+    if step.run.project_id is None or spec is None:
+        return
+
+    now = timezone.now()
+    stages = ProjectStage.objects.select_for_update().filter(
+        project_id=step.run.project_id,
+        number__in=spec.stage_numbers,
+    )
+    for stage in stages:
+        if target_status == WorkflowStep.Status.RUNNING:
+            if stage.status != ProjectStage.Status.COMPLETED:
+                stage.status = ProjectStage.Status.IN_PROGRESS
+                if stage.started_at is None:
+                    stage.started_at = now
+        elif target_status == WorkflowStep.Status.SUCCEEDED:
+            if stage.number in spec.completed_stage_numbers:
+                stage.status = ProjectStage.Status.COMPLETED
+                stage.finished_at = now
+        elif target_status == WorkflowStep.Status.FAILED:
+            stage.status = ProjectStage.Status.BLOCKED
+        else:
+            continue
+        stage.last_message = message[:2000]
+        stage.save(
+            update_fields=(
+                "status",
+                "started_at",
+                "finished_at",
+                "last_message",
+                "updated_at",
+            )
+        )
+
+
+def _quality_gate(step: WorkflowStep, result: str) -> str | None:
+    """Require explicit approval from code review and QA before continuing."""
+    first_line = next((line.strip() for line in result.splitlines() if line.strip()), "")
+    if step.key == "review" and first_line != "REVIEW_RESULT: APPROVED":
+        return "Ревью не подтвердило готовность изменений. Workflow остановлен."
+    if step.key == "testing" and first_line != "TEST_RESULT: PASSED":
+        return "QA не подтвердил успешное прохождение проверок. Workflow остановлен."
+    return None
 
 
 def record_workflow_event(  # noqa: PLR0913
@@ -110,7 +180,11 @@ def record_workflow_event(  # noqa: PLR0913
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = payload or {}
     with transaction.atomic():
-        step = WorkflowStep.objects.select_for_update().select_related("agent").get(pk=step_id)
+        step = (
+            WorkflowStep.objects.select_for_update()
+            .select_related("agent", "run")
+            .get(pk=step_id)
+        )
 
         if external_id:
             existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
@@ -120,17 +194,26 @@ def record_workflow_event(  # noqa: PLR0913
         text = message or str(
             event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type)
         )
+        target_status = EVENT_STATUS.get(event_type)
+        result_text = event_payload.get("result")
+        gate_error = None
+        if event_type == "dsh.completed" and isinstance(result_text, str):
+            gate_error = _quality_gate(step, result_text)
+            if gate_error:
+                target_status = WorkflowStep.Status.FAILED
+                text = f"{text}\n\n{gate_error}"[:2000]
+        stored_event_type = "step.failed" if gate_error else event_type
+
         event = WorkflowEvent.objects.create(
             step=step,
             source=source,
-            event_type=event_type,
+            event_type=stored_event_type,
             message=text,
             payload=event_payload,
             external_id=external_id,
         )
 
         update_fields = set()
-        target_status = EVENT_STATUS.get(event_type)
         if target_status and step.status not in TERMINAL_STEP_STATUSES:
             step.status = target_status
             update_fields.add("status")
@@ -144,9 +227,12 @@ def record_workflow_event(  # noqa: PLR0913
                 step.finished_at = timezone.now()
                 update_fields.add("finished_at")
 
-        if message or event_payload.get("message"):
-            step.last_message = message or str(event_payload["message"])
+        if message or event_payload.get("message") or gate_error:
+            step.last_message = text
             update_fields.add("last_message")
+        if event_type == "dsh.completed" and isinstance(result_text, str):
+            step.result = result_text[:20000]
+            update_fields.add("result")
         if source == WorkflowEvent.Source.CELERY and event_payload.get("task_id"):
             step.celery_task_id = str(event_payload["task_id"])
             update_fields.add("celery_task_id")
@@ -160,6 +246,23 @@ def record_workflow_event(  # noqa: PLR0913
 
         run = WorkflowRun.objects.select_for_update().get(pk=step.run_id)
         _update_run_status(run)
+        if run.project_id:
+            _sync_project_stages(step, step.status, text)
+            if step.status == WorkflowStep.Status.FAILED:
+                Project.objects.filter(pk=run.project_id).update(
+                    status=Project.Status.ON_HOLD,
+                    updated_at=timezone.now(),
+                )
+            elif run.status == WorkflowRun.Status.SUCCEEDED:
+                Project.objects.filter(pk=run.project_id).update(
+                    status=Project.Status.COMPLETED,
+                    updated_at=timezone.now(),
+                )
+            elif step.status == WorkflowStep.Status.RUNNING:
+                Project.objects.filter(pk=run.project_id).update(
+                    status=Project.Status.ACTIVE,
+                    updated_at=timezone.now(),
+                )
 
         event_data = {
             "id": str(event.pk),
@@ -168,5 +271,6 @@ def record_workflow_event(  # noqa: PLR0913
             "created_at": event.created_at.isoformat(),
         }
         transaction.on_commit(lambda: _broadcast_office_change(event_data))
+        if run.project_id and step.status in TERMINAL_STEP_STATUSES:
+            transaction.on_commit(_schedule_project_dispatch)
 
-    return event
