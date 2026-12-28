@@ -9,6 +9,7 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
 from projects.models import Project, ProjectStage
+
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
 
