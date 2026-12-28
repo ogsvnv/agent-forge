@@ -122,6 +122,62 @@ def _parse_positive_int(value, field_name, *, default, maximum=None):
     return parsed_value, None
 
 
+def _list_tasks(request):
+    """Return company-wide tasks with optional status filtering and pagination."""
+    tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
+    status = request.GET.get("status")
+    if status is not None:
+        if status not in ProjectTask.Status.values:
+            return JsonResponse(
+                {"detail": "Неизвестный статус задачи."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        tasks = tasks.filter(status=status)
+
+    if "page" not in request.GET and "page_size" not in request.GET:
+        return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
+
+    page_number, error = _parse_positive_int(
+        request.GET.get("page"),
+        "page",
+        default=1,
+    )
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+
+    page_size, error = _parse_positive_int(
+        request.GET.get("page_size"),
+        "page_size",
+        default=DEFAULT_TASK_PAGE_SIZE,
+        maximum=MAX_TASK_PAGE_SIZE,
+    )
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+
+    paginator = Paginator(tasks, page_size)
+    try:
+        page = paginator.page(page_number)
+    except EmptyPage:
+        return JsonResponse(
+            {"detail": "Страница задач не найдена."},
+            status=HTTPStatus.NOT_FOUND,
+        )
+
+    return JsonResponse(
+        {
+            "tasks": [_serialize_task(task) for task in page.object_list],
+            "pagination": {
+                "page": page.number,
+                "page_size": page_size,
+                "total": paginator.count,
+                "pages": paginator.num_pages,
+                "has_next": page.has_next(),
+                "has_previous": page.has_previous(),
+            },
+        }
+    )
+
+
 @api_login_required
 @require_GET
 def task_options(request):
@@ -170,58 +226,7 @@ def task_options(request):
 def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""
     if request.method == "GET":
-        tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
-        status = request.GET.get("status")
-        if status is not None:
-            if status not in ProjectTask.Status.values:
-                return JsonResponse(
-                    {"detail": "Неизвестный статус задачи."},
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-            tasks = tasks.filter(status=status)
-
-        if "page" in request.GET or "page_size" in request.GET:
-            page_number, error = _parse_positive_int(
-                request.GET.get("page"),
-                "page",
-                default=1,
-            )
-            if error:
-                return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-
-            page_size, error = _parse_positive_int(
-                request.GET.get("page_size"),
-                "page_size",
-                default=DEFAULT_TASK_PAGE_SIZE,
-                maximum=MAX_TASK_PAGE_SIZE,
-            )
-            if error:
-                return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-
-            paginator = Paginator(tasks, page_size)
-            try:
-                page = paginator.page(page_number)
-            except EmptyPage:
-                return JsonResponse(
-                    {"detail": "Страница задач не найдена."},
-                    status=HTTPStatus.NOT_FOUND,
-                )
-
-            return JsonResponse(
-                {
-                    "tasks": [_serialize_task(task) for task in page.object_list],
-                    "pagination": {
-                        "page": page.number,
-                        "page_size": page_size,
-                        "total": paginator.count,
-                        "pages": paginator.num_pages,
-                        "has_next": page.has_next(),
-                        "has_previous": page.has_previous(),
-                    },
-                }
-            )
-
-        return JsonResponse({"tasks": [_serialize_task(task) for task in tasks]})
+        return _list_tasks(request)
 
     payload = _parse_payload(request)
     if payload is None:
