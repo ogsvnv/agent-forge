@@ -393,10 +393,10 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         result = (
             "Создан приватный GitHub-репозиторий и README.md.\n"
             "<!-- AGENT_FORGE_RESULT: "
-            "{\"repository_url\": \"https://github.com/ogsvnv/project-without-repository\", "
-            "\"default_branch\": \"master\", "
-            "\"branch\": \"agent-forge/workflow-intake\", "
-            "\"commit_sha\": \"commit-123\"} -->"
+            '{"repository_url": "https://github.com/ogsvnv/project-without-repository", '
+            '"default_branch": "master", '
+            '"branch": "agent-forge/workflow-intake", '
+            '"commit_sha": "commit-123"} -->'
         )
         record_workflow_event(
             step_id=step.pk,

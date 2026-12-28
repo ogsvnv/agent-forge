@@ -182,8 +182,8 @@ def test_task_only_prepares_workspace_and_relays_dsh_result(tmp_path, monkeypatc
         patch(
             "dsh_worker.tasks._run_dsh",
             return_value=(
-                "Готово.\n<!-- AGENT_FORGE_RESULT: {\"repository_url\": "
-                "\"https://github.com/owner/project\", \"branch\": \"agent-forge/task\"} -->"
+                'Готово.\n<!-- AGENT_FORGE_RESULT: {"repository_url": '
+                '"https://github.com/owner/project", "branch": "agent-forge/task"} -->'
             ),
         ) as run_dsh,
         patch("dsh_worker.tasks.report_event") as report_event,
