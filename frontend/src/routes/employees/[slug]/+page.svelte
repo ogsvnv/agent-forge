@@ -23,6 +23,7 @@
     avatar_url: string;
     tasks_count: number;
     is_hired: boolean;
+    is_on_vacation: boolean;
     tasks: EmployeeTask[];
   };
 
@@ -34,6 +35,7 @@
   let isLoading = $state(true);
   let isSubmitting = $state(false);
   let isDismissing = $state(false);
+  let isUpdatingVacation = $state(false);
 
   const employeeSlug = $derived(page.params.slug ?? "");
   const activeCount = $derived(
@@ -86,6 +88,39 @@
       loadError = error instanceof Error ? error.message : "Ошибка загрузки профиля.";
     } finally {
       isLoading = false;
+    }
+  }
+
+  async function toggleVacation(): Promise<void> {
+    if (!employee || isUpdatingVacation) return;
+    const nextValue = !employee.is_on_vacation;
+    isUpdatingVacation = true;
+    loadError = "";
+    notice = "";
+
+    try {
+      const response = await fetch("/api/v1/agents/" + employee.id + "/", {
+        method: "PATCH",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken()
+        },
+        body: JSON.stringify({ is_on_vacation: nextValue })
+      });
+      const payload = (await response.json()) as {
+        agent?: Employee;
+        detail?: string;
+      };
+      if (!response.ok || !payload.agent) {
+        throw new Error(payload.detail || "Не удалось изменить статус отпуска.");
+      }
+      employee = payload.agent;
+      notice = payload.detail || (nextValue ? "Сотрудник ушёл в отпуск." : "Сотрудник вернулся из отпуска.");
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка изменения статуса отпуска.";
+    } finally {
+      isUpdatingVacation = false;
     }
   }
 
@@ -222,6 +257,19 @@
       <p>{employee.role}</p>
     </div>
     <div class="profile-actions">
+      <button
+        class:vacation-active={employee.is_on_vacation}
+        class="vacation-button"
+        type="button"
+        onclick={toggleVacation}
+        disabled={isUpdatingVacation}
+      >
+        {isUpdatingVacation
+          ? "Обновляем…"
+          : employee.is_on_vacation
+            ? "Вернуться из отпуска"
+            : "🌴 В отпуск"}
+      </button>
       {#if employee.is_hired}
         <button
           class="dismiss-button"
@@ -356,6 +404,10 @@
 
 <style>
   .profile-actions { display: flex; align-items: center; gap: 12px; }
+  .vacation-button { min-height: 37px; padding: 0 13px; border: 1px solid #d9e6d7; border-radius: 9px; color: #4f7457; background: #f4faf2; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
+  .vacation-button:hover { border-color: #a9c6a8; background: #edf6e9; }
+  .vacation-button.vacation-active { color: #8a6532; border-color: #ead9b8; background: #fff9ed; }
+  .vacation-button:disabled { cursor: wait; opacity: .6; }
   .dismiss-button { min-height: 37px; padding: 0 13px; border: 1px solid #e7c7c1; border-radius: 9px; color: #a14d44; background: #fff8f7; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; }
   .dismiss-button:hover { border-color: #d79d94; background: #fdf0ee; }
   .dismiss-button:disabled { cursor: wait; opacity: .6; }
@@ -440,6 +492,6 @@
     .form-footer { align-items: flex-start; flex-direction: column; }
     .form-footer button { width: 100%; }
     .page-heading { align-items: flex-start; flex-direction: column; }
-    .profile-actions { width: 100%; justify-content: space-between; }
+    .profile-actions { width: 100%; justify-content: space-between; flex-wrap: wrap; }
   }
 </style>

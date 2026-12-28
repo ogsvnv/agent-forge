@@ -11,6 +11,7 @@
     role: string;
     avatar_url: string;
     is_hired: boolean;
+    is_on_vacation: boolean;
     state: AgentState;
     status: string;
     task: string;

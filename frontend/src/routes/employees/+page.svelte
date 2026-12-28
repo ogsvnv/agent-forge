@@ -11,6 +11,7 @@
     instructions: string;
     avatar_url: string;
     tasks_count: number;
+    is_on_vacation: boolean;
   };
 
   const dutyIcons: Record<string, string> = {
@@ -124,6 +125,9 @@
             <span class="employee-identity">
               <strong>{employee.name}</strong>
               <small>{employee.role}</small>
+              {#if employee.is_on_vacation}
+                <span class="vacation-badge">🌴 В отпуске</span>
+              {/if}
             </span>
             <span class="open-profile" aria-hidden="true">↗</span>
           </a>
@@ -189,6 +193,7 @@
   .employee-identity { display: grid; min-width: 0; flex: 1; gap: 5px; }
   .employee-identity strong { overflow: hidden; color: #3e5546; font: 600 14px "Space Grotesk", sans-serif; text-overflow: ellipsis; white-space: nowrap; }
   .employee-identity small { overflow: hidden; color: #87948a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+  .vacation-badge { width: fit-content; padding: 4px 7px; border-radius: 20px; color: #876632; background: #fff6e7; font-size: 8px; font-weight: 700; }
   .open-profile { color: #9aa79e; font-size: 15px; }
   .employee-summary { display: -webkit-box; min-height: 48px; overflow: hidden; margin: 15px 0 14px; color: #7d8b81; font-size: 10px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
   .employee-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid #edf0ec; }
