@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { page } from "$app/state";
+  import { renderMarkdown } from "$lib/markdown";
 
   type TaskStatus = "pending" | "in_progress" | "completed";
   type EmployeeTask = {
@@ -18,6 +19,7 @@
     initials: string;
     role: string;
     duties: string;
+    instructions: string;
     avatar_url: string;
     tasks_count: number;
     tasks: EmployeeTask[];
@@ -181,7 +183,7 @@
 {:else if employee}
   <section class="page-heading">
     <div>
-      <div class="eyebrow">EMPLOYEE PROFILE / HR</div>
+      <div class="eyebrow">EMPLOYEE PROFILE / COMPANY</div>
       <h1>{employee.name}</h1>
       <p>{employee.role}</p>
     </div>
@@ -196,7 +198,7 @@
       {#if employee.avatar_url}
         <img class="employee-avatar" src={employee.avatar_url} alt={"Аватар " + employee.name} />
       {:else}
-        <span class="employee-avatar initials">{employee.initials}</span>
+        <span class="employee-avatar initials">{employee.id === "director" ? "👑" : employee.initials}</span>
       {/if}
       <div>
         <span class="eyebrow">СОТРУДНИК AGENT FORGE</span>
@@ -206,7 +208,18 @@
     </div>
     <div class="duties-block">
       <span class="section-kicker">ДОЛЖНОСТНЫЕ ОБЯЗАННОСТИ</span>
-      <p>{employee.duties || "Должностные обязанности пока не добавлены."}</p>
+      <p>{employee.duties || "Должностные обязанности отдельно не указаны."}</p>
+    </div>
+    <div class="instructions-block">
+      <div class="instructions-heading">
+        <span class="section-kicker">ИНСТРУКЦИЯ AGENTS.md</span>
+        <span class="markdown-label">MARKDOWN</span>
+      </div>
+      {#if employee.instructions}
+        <article class="markdown-preview">{@html renderMarkdown(employee.instructions)}</article>
+      {:else}
+        <p class="no-instructions">Для этого сотрудника пока не добавлена персональная инструкция.</p>
+      {/if}
     </div>
   </section>
 
@@ -310,6 +323,19 @@
   .section-kicker { color: #9aa69c; font-size: 9px; font-weight: 750; letter-spacing: 1.2px; }
   .duties-block { padding-top: 17px; }
   .duties-block p { margin: 8px 0 0; color: #697a6e; font-size: 11px; line-height: 1.75; white-space: pre-line; }
+  .instructions-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid #edf0ec; }
+  .instructions-heading { display: flex; align-items: center; justify-content: space-between; }
+  .markdown-label { padding: 5px 8px; border-radius: 20px; color: #52765a; background: #edf5eb; font-size: 8px; font-weight: 750; letter-spacing: 1px; }
+  .markdown-preview { margin-top: 10px; padding: 13px 15px; border: 1px solid #e4eae2; border-radius: 9px; color: #627368; background: #fff; font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+  .markdown-preview :global(h1), .markdown-preview :global(h2), .markdown-preview :global(h3) { margin: 12px 0 7px; color: #405747; font-weight: 700; }
+  .markdown-preview :global(p) { margin: 7px 0; }
+  .markdown-preview :global(ul), .markdown-preview :global(ol) { padding-left: 22px; }
+  .markdown-preview :global(li) { margin: 4px 0; }
+  .markdown-preview :global(pre) { overflow-x: auto; padding: 11px; border-radius: 8px; color: #edf4ee; background: #1d3026; }
+  .markdown-preview :global(code) { padding: 2px 5px; border-radius: 4px; background: #edf2ec; font-size: 9px; }
+  .markdown-preview :global(pre code) { padding: 0; color: inherit; background: transparent; }
+  .markdown-preview :global(blockquote) { margin: 10px 0; padding: 7px 12px; border-left: 3px solid #9ab99d; color: #78887d; background: #f6f9f5; }
+  .no-instructions { margin: 9px 0 0; color: #99a39c; font-size: 10px; }
   .task-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; margin: 15px 0 25px; }
   .stat-card { display: grid; gap: 7px; padding: 14px 16px; }
   .stat-card span { color: #87948a; font-size: 10px; }

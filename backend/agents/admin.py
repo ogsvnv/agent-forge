@@ -7,12 +7,12 @@ from agents.models import AgentProfile, AgentTask
 
 @admin.register(AgentProfile)
 class AgentProfileAdmin(admin.ModelAdmin):
-    """Manage the company roster and office desk assignments."""
+    """Manage the company roster and employee instructions."""
 
-    list_display = ("name", "role", "slug", "sort_order", "is_active")
+    list_display = ("name", "role", "slug", "is_hired", "sort_order", "is_active")
     list_editable = ("sort_order", "is_active")
-    list_filter = ("is_active",)
-    search_fields = ("name", "role", "slug", "duties")
+    list_filter = ("is_hired", "is_active")
+    search_fields = ("name", "role", "slug", "duties", "instructions")
 
 
 @admin.register(AgentTask)

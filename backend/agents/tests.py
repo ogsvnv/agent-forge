@@ -1,8 +1,9 @@
-"""Tests for the employee directory and personal task API."""
+"""Tests for employee profiles, hiring, and personal tasks."""
 
 from http import HTTPStatus
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
@@ -22,12 +23,15 @@ class AgentDirectoryApiTests(TestCase):
         )
         self.agent = AgentProfile.objects.get(slug="developer")
 
-    def test_hr_is_included_in_default_employee_directory(self):
-        hr = AgentProfile.objects.get(slug="hr")
+    def test_director_is_included_in_default_employee_directory(self):
+        director = AgentProfile.objects.get(slug="director")
 
-        self.assertEqual(hr.name, "HR")
-        self.assertEqual(hr.role, "HR-менеджер")
-        self.assertTrue(hr.duties)
+        self.assertEqual(director.name, "Директор")
+        self.assertEqual(director.role, "Директор компании")
+        self.assertTrue(director.duties)
+        self.assertTrue(director.instructions)
+        self.assertFalse(director.is_hired)
+        self.assertFalse(AgentProfile.objects.filter(slug="hr").exists())
 
     def test_agent_list_returns_profiles_and_task_counts(self):
         AgentTask.objects.create(agent=self.agent, title="Добавить endpoint")
@@ -40,7 +44,72 @@ class AgentDirectoryApiTests(TestCase):
         developer = next(item for item in payload["agents"] if item["id"] == "developer")
         self.assertEqual(developer["tasks_count"], 1)
         self.assertTrue(developer["duties"])
+        self.assertTrue(developer["instructions"])
+        self.assertFalse(developer["is_hired"])
         self.assertEqual(developer["avatar_url"], "")
+
+    def test_hire_employee_saves_name_role_and_markdown_instructions(self):
+        response = self.client.post(
+            reverse("agents-list"),
+            data={
+                "name": "Data Engineer",
+                "role": "Инженер данных",
+                "instructions": "# Data Engineer\n\nПоддерживай ETL-процессы.",
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        employee = AgentProfile.objects.get(slug="data-engineer")
+        self.assertEqual(employee.name, "Data Engineer")
+        self.assertEqual(employee.role, "Инженер данных")
+        self.assertIn("# Data Engineer", employee.instructions)
+        self.assertTrue(employee.is_hired)
+        self.assertEqual(response.json()["agent"]["id"], "data-engineer")
+
+    def test_hire_employee_accepts_png_avatar(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"\x89PNG\r\n\x1a\n" + b"0" * 24,
+            content_type="image/png",
+        )
+
+        response = self.client.post(
+            reverse("agents-list"),
+            data={
+                "name": "Avatar Employee",
+                "role": "Специалист",
+                "instructions": "# Инструкция",
+                "avatar": avatar,
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        employee = AgentProfile.objects.get(slug="avatar-employee")
+        self.assertTrue(employee.avatar.name.startswith("employee-avatars/"))
+        self.assertTrue(response.json()["agent"]["avatar_url"].endswith(".png"))
+
+    def test_hire_employee_rejects_non_image_avatar(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"not-an-image",
+            content_type="image/png",
+        )
+        response = self.client.post(
+            reverse("agents-list"),
+            data={"name": "Bad Avatar", "role": "Специалист", "avatar": avatar},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(AgentProfile.objects.filter(name="Bad Avatar").exists())
+
+    def test_hire_employee_rejects_missing_name_or_role(self):
+        response = self.client.post(
+            reverse("agents-list"),
+            data={"name": "Без должности"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(AgentProfile.objects.filter(name="Без должности").exists())
 
     def test_agent_detail_returns_profile_and_tasks(self):
         task = AgentTask.objects.create(
@@ -100,12 +169,12 @@ class AgentDirectoryApiTests(TestCase):
 
     def test_task_cannot_be_changed_through_another_employee(self):
         task = AgentTask.objects.create(agent=self.agent, title="Личная задача")
-        hr = AgentProfile.objects.get(slug="hr")
+        director = AgentProfile.objects.get(slug="director")
 
         response = self.client.patch(
             reverse(
                 "agent-task-detail",
-                kwargs={"agent_slug": hr.slug, "task_id": task.pk},
+                kwargs={"agent_slug": director.slug, "task_id": task.pk},
             ),
             data={"status": AgentTask.Status.COMPLETED},
             content_type="application/json",
