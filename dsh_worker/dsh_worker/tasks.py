@@ -1,7 +1,6 @@
 """Execute DSH requests and relay their results to Django."""
 
 import fcntl
-from http import HTTPStatus
 import json
 import logging
 import os
@@ -9,6 +8,7 @@ import socket
 import tempfile
 import threading
 import uuid
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
