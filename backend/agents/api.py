@@ -6,12 +6,13 @@ from http import HTTPStatus
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
-from agents.models import AgentProfile, AgentTask
 from django.db.models import Count, Max
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_http_methods
+
+from agents.models import AgentProfile, AgentTask
 
 MAX_TASK_TITLE_LENGTH = 160
 MAX_TASK_DESCRIPTION_LENGTH = 5000
@@ -103,7 +104,7 @@ def _employee_initials(name: str) -> str:
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def agent_list(request):
+def agent_list(request):  # noqa: PLR0911
     """List active employees or hire a new employee with an AGENTS.md instruction."""
     if request.method == "POST":
         if request.content_type == "application/json":
