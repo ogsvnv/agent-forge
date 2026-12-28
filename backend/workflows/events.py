@@ -1,6 +1,8 @@
 """Apply workflow events and publish durable state changes to the office."""
 
+import json
 import logging
+import re
 from typing import Any
 from uuid import UUID
 
@@ -157,14 +159,20 @@ def _sync_project_stages(step: WorkflowStep, target_status: str, message: str) -
         )
 
 
-def _quality_gate(step: WorkflowStep, result: str) -> str | None:
-    """Require explicit approval from code review and QA before continuing."""
-    first_line = next((line.strip() for line in result.splitlines() if line.strip()), "")
-    if step.key == "review" and first_line != "REVIEW_RESULT: APPROVED":
-        return "Ревью не подтвердило готовность изменений. Workflow остановлен."
-    if step.key == "testing" and first_line != "TEST_RESULT: PASSED":
-        return "QA не подтвердил успешное прохождение проверок. Workflow остановлен."
-    return None
+def _extract_agent_result(result: str) -> dict[str, Any]:
+    """Extract optional machine-readable metadata returned by a DSH employee."""
+    match = re.search(
+        r"<!-- AGENT_FORGE_RESULT: *({.*?}) *-->",
+        result,
+        flags=re.DOTALL,
+    )
+    if match is None:
+        return {}
+    try:
+        metadata = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
 
 
 def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
@@ -177,7 +185,7 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     external_id: str | None = None,
 ) -> WorkflowEvent:
     """Persist an event, update its step, and notify connected office clients."""
-    event_payload = payload or {}
+    event_payload = dict(payload or {})
     with transaction.atomic():
         step_query = WorkflowStep.objects.select_for_update().select_related("agent", "run")
         step = step_query.get(pk=step_id)
@@ -192,40 +200,37 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         )
         target_status = EVENT_STATUS.get(event_type)
         result_text = event_payload.get("result")
-        gate_error = None
-        if (
-            source == WorkflowEvent.Source.DSH
-            and event_type == "dsh.completed"
-            and step.key in {"review", "testing"}
-        ):
-            gate_result = result_text if isinstance(result_text, str) else ""
-            gate_error = _quality_gate(step, gate_result)
-            if gate_error:
-                target_status = WorkflowStep.Status.FAILED
-                text = f"{text}\n\n{gate_error}"[:2000]
-        stored_event_type = "step.failed" if gate_error else event_type
+        stored_event_type = event_type
+        if source == WorkflowEvent.Source.DSH and event_type == "dsh.completed":
+            metadata = _extract_agent_result(result_text if isinstance(result_text, str) else "")
+            if metadata:
+                event_payload["agent_result"] = metadata
+                for field in ("branch", "commit_sha"):
+                    value = metadata.get(field)
+                    if isinstance(value, str) and value:
+                        event_payload[field] = value
 
-        if (
-            source == WorkflowEvent.Source.DSH
-            and event_type == "repository.created"
-            and step.key == "intake"
-            and step.run.project_id
-        ):
-            repository_url = event_payload.get("repository_url")
-            default_branch = event_payload.get("default_branch")
-            if isinstance(repository_url, str) and isinstance(default_branch, str):
-                from workflows.orchestration import (  # noqa: PLC0415
-                    normalize_github_repository_url,
-                    validate_base_branch,
-                )
+                if step.key == "intake" and step.run.project_id:
+                    repository_url = metadata.get("repository_url")
+                    default_branch = metadata.get("default_branch")
+                    if isinstance(repository_url, str) and isinstance(default_branch, str):
+                        from workflows.orchestration import (  # noqa: PLC0415
+                            normalize_github_repository_url,
+                            validate_base_branch,
+                        )
 
-                normalize_github_repository_url(repository_url)
-                validate_base_branch(default_branch)
-                project = Project.objects.select_for_update().get(pk=step.run.project_id)
-                if not project.repository_url:
-                    project.repository_url = repository_url
-                    project.default_branch = default_branch
-                    project.save(update_fields=("repository_url", "default_branch", "updated_at"))
+                        normalize_github_repository_url(repository_url)
+                        validate_base_branch(default_branch)
+                        project = Project.objects.select_for_update().get(pk=step.run.project_id)
+                        update_fields = []
+                        if not project.repository_url:
+                            project.repository_url = repository_url
+                            update_fields.append("repository_url")
+                        if project.default_branch != default_branch:
+                            project.default_branch = default_branch
+                            update_fields.append("default_branch")
+                        if update_fields:
+                            project.save(update_fields=(*update_fields, "updated_at"))
 
         event = WorkflowEvent.objects.create(
             step=step,
@@ -250,7 +255,7 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                 step.finished_at = timezone.now()
                 update_fields.add("finished_at")
 
-        if message or event_payload.get("message") or gate_error:
+        if message or event_payload.get("message"):
             step.last_message = text
             update_fields.add("last_message")
         if event_type == "dsh.completed" and isinstance(result_text, str):
