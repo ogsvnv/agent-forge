@@ -26,6 +26,9 @@
     tasks_count: number;
     is_hired: boolean;
     is_on_vacation: boolean;
+    director_enabled: boolean;
+    director_interval_minutes: number;
+    director_last_run_at: string | null;
     tasks: EmployeeTask[];
   };
   type Position = { id: number; name: string; workflow_key: string | null };
@@ -48,6 +51,8 @@
   let editRole = $state("");
   let editDuties = $state("");
   let editInstructions = $state("");
+  let editDirectorEnabled = $state(true);
+  let editDirectorIntervalMinutes = $state(15);
   let editAvatar = $state<File | null>(null);
   let editAvatarPreview = $state("");
   let removeEditAvatar = $state(false);
@@ -272,6 +277,8 @@
     editRole = employee.role;
     editDuties = employee.duties;
     editInstructions = employee.instructions;
+    editDirectorEnabled = employee.director_enabled;
+    editDirectorIntervalMinutes = employee.director_interval_minutes;
     editAvatar = null;
     editAvatarPreview = employee.avatar_url;
     removeEditAvatar = false;
@@ -333,6 +340,10 @@
       formData.set("name", editName.trim());
       formData.set("duties", editDuties);
       formData.set("instructions", editInstructions);
+      if (employee.id === "director") {
+        formData.set("director_enabled", String(editDirectorEnabled));
+        formData.set("director_interval_minutes", String(editDirectorIntervalMinutes));
+      }
       if (editPositionId === NEW_POSITION) {
         formData.set("role", editRole.trim());
       } else {
@@ -477,6 +488,27 @@
           Инструкция (Markdown)
           <textarea bind:value={editInstructions} rows="10" maxlength="50000"></textarea>
         </label>
+        {#if employee.id === "director"}
+          <section class="director-settings">
+            <h3>Автоматическая работа директора</h3>
+            <label class="director-toggle">
+              <input type="checkbox" bind:checked={editDirectorEnabled} />
+              Включить периодическое управление проектами
+            </label>
+            <label>
+              Интервал запуска, минут
+              <input
+                type="number"
+                bind:value={editDirectorIntervalMinutes}
+                min="1"
+                max="1440"
+                step="1"
+                required
+              />
+            </label>
+            <small>Директор проверяет проекты с указанным интервалом. Значение от 1 до 1440 минут.</small>
+          </section>
+        {/if}
         <div class="form-footer">
           <small>Имя, должность, обязанности, инструкция и аватар сохраняются в профиле.</small>
           <div class="edit-actions">
@@ -502,6 +534,22 @@
         <p>{employee.role}</p>
       </div>
     </div>
+    {#if employee.id === "director"}
+      <div class="director-summary">
+        <div>
+          <span class="section-kicker">АВТОМАТИЧЕСКАЯ РАБОТА</span>
+          <strong>{employee.director_enabled ? "Включена" : "Отключена"}</strong>
+        </div>
+        <div>
+          <span class="section-kicker">ИНТЕРВАЛ</span>
+          <strong>{employee.director_interval_minutes} мин.</strong>
+        </div>
+        <div>
+          <span class="section-kicker">ПОСЛЕДНИЙ ЗАПУСК</span>
+          <strong>{employee.director_last_run_at ? formatDate(employee.director_last_run_at) : "Ещё не запускался"}</strong>
+        </div>
+      </div>
+    {/if}
     <div class="duties-block">
       <span class="section-kicker">ДОЛЖНОСТНЫЕ ОБЯЗАННОСТИ</span>
       <p>{employee.duties || "Должностные обязанности отдельно не указаны."}</p>
@@ -617,6 +665,15 @@
   .edit-form input[type="file"] { padding: 8px 11px; }
   .edit-identity { display: flex; align-items: center; gap: 15px; }
   .edit-avatar-fields { display: grid; gap: 8px; }
+  .director-settings { display: grid; gap: 12px; padding: 16px; border: 1px solid #dfe9dd; border-radius: 12px; background: #f8fbf7; }
+  .director-settings h3 { margin: 0; color: #405747; font: 600 13px "Space Grotesk", sans-serif; }
+  .director-settings small { color: #87948a; font-size: 10px; }
+  .director-toggle { display: flex !important; align-items: center; gap: 8px; }
+  .director-toggle input { width: auto; min-height: 0; }
+  .director-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; border: 1px solid #e3ebe1; border-radius: 12px; background: #f9fbf8; }
+  .director-summary > div { display: grid; gap: 6px; }
+  .director-summary strong { color: #405747; font-size: 12px; }
+  @media (max-width: 560px) { .director-summary { grid-template-columns: 1fr; } }
   .remove-avatar { display: flex !important; align-items: center; gap: 7px; }
   .remove-avatar input { width: auto; min-height: 0; }
   .edit-actions { display: flex; align-items: center; gap: 10px; }

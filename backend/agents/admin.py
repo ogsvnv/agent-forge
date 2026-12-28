@@ -17,9 +17,20 @@ class AgentPositionAdmin(admin.ModelAdmin):
 class AgentProfileAdmin(admin.ModelAdmin):
     """Manage the company roster and employee instructions."""
 
-    list_display = ("name", "role", "slug", "is_hired", "is_on_vacation", "sort_order", "is_active")
+    list_display = (
+        "name",
+        "role",
+        "slug",
+        "is_hired",
+        "is_on_vacation",
+        "director_enabled",
+        "director_interval_minutes",
+        "sort_order",
+        "is_active",
+    )
     list_editable = ("sort_order", "is_active")
-    list_filter = ("is_hired", "is_on_vacation", "is_active")
+    list_filter = ("is_hired", "is_on_vacation", "director_enabled", "is_active")
+    readonly_fields = ("director_last_run_at",)
     search_fields = ("name", "role", "slug", "duties", "instructions")
 
 

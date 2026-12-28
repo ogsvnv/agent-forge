@@ -104,6 +104,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "workflows.tasks.dispatch_project_workflows",
         "schedule": 30.0,
     },
+    "director-periodic-controller": {
+        "task": "agents.tasks.run_director_cycle",
+        "schedule": 60.0,
+    },
 }
 
 LANGUAGE_CODE = "ru-ru"
