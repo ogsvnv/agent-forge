@@ -175,6 +175,53 @@ class DshWorkerApiTests(TestCase):
         )
         self.assertEqual(late_event.status_code, HTTPStatus.CONFLICT)
 
+    def test_duplicate_completion_is_idempotent_after_lease_is_released(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-duplicate-complete",
+            },
+        )
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": self.worker_id,
+            "event_type": "dsh.completed",
+            "event_id": "event-completion-retry",
+            "payload": {"result": "completed"},
+        }
+        first = self.post(self.event_url, payload)
+        second = self.post(self.event_url, payload)
+
+        self.assertEqual(first.status_code, HTTPStatus.OK)
+        self.assertEqual(second.status_code, HTTPStatus.OK)
+        self.assertEqual(first.json()["event_id"], second.json()["event_id"])
+        self.assertEqual(WorkflowEvent.objects.count(), 2)
+
+    def test_worker_cannot_take_over_a_fresh_lease(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-lease-owner",
+            },
+        )
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": "replacement-worker",
+                "event_type": "dsh.started",
+                "event_id": "event-started-replacement",
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+
     def test_invalid_json_contract_is_rejected(self):
         invalid_version = self.post(
             self.event_url,

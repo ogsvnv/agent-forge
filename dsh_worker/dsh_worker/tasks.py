@@ -25,6 +25,20 @@ if HEARTBEAT_INTERVAL_SECONDS <= 0:
     raise RuntimeError("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
 
 
+def _report_failure(step_id: str, worker_id: str, task_id: str, message: str) -> None:
+    """Try to report a task failure without masking the original exception."""
+    try:
+        report_event(
+            step_id=step_id,
+            event_type="dsh.failed",
+            message=message,
+            event_id=f"{task_id}:{worker_id}:failed",
+            worker_id=worker_id,
+        )
+    except Exception:
+        logger.exception("Unable to report DSH failure for step %s", step_id)
+
+
 def _heartbeat_loop(stop_event: threading.Event, step_id: str, worker_id: str) -> None:
     """Refresh the Django lease while the DSH SDK is executing."""
     while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
@@ -252,23 +266,19 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         )
         return payload
     except SoftTimeLimitExceeded:
-        report_event(
-            step_id=str(step_uuid),
-            event_type="dsh.failed",
-            message=(
-                "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления."
-            ),
-            event_id=f"{task_id}:{worker_id}:failed",
-            worker_id=worker_id,
+        _report_failure(
+            str(step_uuid),
+            worker_id,
+            task_id,
+            "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
         )
         raise
     except Exception as exc:
-        report_event(
-            step_id=str(step_uuid),
-            event_type="dsh.failed",
-            message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            event_id=f"{task_id}:{worker_id}:failed",
-            worker_id=worker_id,
+        _report_failure(
+            str(step_uuid),
+            worker_id,
+            task_id,
+            f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
         )
         raise
     finally:

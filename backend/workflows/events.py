@@ -199,6 +199,11 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         step_query = WorkflowStep.objects.select_for_update().select_related("agent", "run")
         step = step_query.get(pk=step_id)
 
+        if external_id:
+            existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
+            if existing:
+                return existing
+
         if expected_worker_id:
             if allow_worker_takeover:
                 if step.status in TERMINAL_STEP_STATUSES:
@@ -216,11 +221,6 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                 step.worker_id = expected_worker_id
             elif step.worker_id != expected_worker_id:
                 raise WorkerLeaseLost("Worker больше не владеет этим этапом.")
-
-        if external_id:
-            existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
-            if existing:
-                return existing
 
         text = message or str(
             event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type)
