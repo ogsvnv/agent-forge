@@ -63,6 +63,7 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "instructions": agent.instructions,
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
+        "is_on_vacation": agent.is_on_vacation,
         "tasks_count": task_count,
     }
     if include_tasks:
@@ -187,8 +188,15 @@ def agent_list(request):  # noqa: PLR0911
     return JsonResponse({"agents": [_serialize_agent(agent) for agent in agents]})
 
 
+def _schedule_workflow_dispatch() -> None:
+    """Wake project workflows after an employee returns from vacation."""
+    from workflows.tasks import dispatch_project_workflows  # noqa: PLC0415
+
+    dispatch_project_workflows.delay()
+
+
 @api_login_required
-@require_http_methods(["GET", "DELETE"])
+@require_http_methods(["GET", "PATCH", "DELETE"])
 def agent_detail(request, agent_slug):
     """Return one employee profile together with its persisted tasks."""
     agent = get_object_or_404(
@@ -196,6 +204,31 @@ def agent_detail(request, agent_slug):
         slug=agent_slug,
         is_active=True,
     )
+    if request.method == "PATCH":
+        payload = _parse_payload(request)
+        if payload is None or not isinstance(payload.get("is_on_vacation"), bool):
+            return JsonResponse(
+                {"detail": "Передайте логическое значение is_on_vacation."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        is_on_vacation = payload["is_on_vacation"]
+        with transaction.atomic():
+            agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+            agent.is_on_vacation = is_on_vacation
+            agent.save(update_fields=("is_on_vacation", "updated_at"))
+            if not is_on_vacation:
+                transaction.on_commit(_schedule_workflow_dispatch, robust=True)
+
+        detail = (
+            "Отпуск включён. Текущее задание завершится, новые задания назначаться не будут."
+            if is_on_vacation
+            else "Сотрудник вернулся из отпуска. Ожидающие задания снова доступны."
+        )
+        return JsonResponse(
+            {"agent": _serialize_agent(agent, include_tasks=True), "detail": detail}
+        )
+
     if request.method == "DELETE":
         if not agent.is_hired:
             return JsonResponse(

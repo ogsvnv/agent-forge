@@ -15,6 +15,7 @@ class AgentProfile(models.Model):
     avatar = models.FileField(upload_to="employee-avatars/", blank=True)
     avatar_url = models.URLField(max_length=500, blank=True)
     is_hired = models.BooleanField(default=False)
+    is_on_vacation = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

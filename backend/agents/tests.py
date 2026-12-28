@@ -202,6 +202,41 @@ class AgentDirectoryApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
         self.assertTrue(AgentProfile.objects.filter(pk=director.pk).exists())
 
+    def test_employee_can_take_and_return_from_vacation(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": True},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertTrue(self.agent.is_on_vacation)
+        self.assertTrue(response.json()["agent"]["is_on_vacation"])
+        self.assertIn("Текущее задание завершится", response.json()["detail"])
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": False},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.is_on_vacation)
+        self.assertFalse(response.json()["agent"]["is_on_vacation"])
+
+    def test_vacation_api_rejects_non_boolean_value(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"is_on_vacation": "yes"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.is_on_vacation)
+
     def test_agent_detail_returns_profile_and_tasks(self):
         task = AgentTask.objects.create(
             agent=self.agent,
