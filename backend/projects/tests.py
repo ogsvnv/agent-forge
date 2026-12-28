@@ -61,7 +61,10 @@ class ProjectApiTests(TestCase):
     def test_project_creation_api_defaults_empty_branch_to_main(self):
         response = self.client.post(
             reverse("projects-list"),
-            data={"name": "Agent Forge"},
+            data={
+                "name": "Agent Forge",
+                "repository_url": "git@github.com:owner/repository.git",
+            },
             content_type="application/json",
         )
 
@@ -71,12 +74,45 @@ class ProjectApiTests(TestCase):
     def test_project_creation_api_rejects_blank_name(self):
         response = self.client.post(
             reverse("projects-list"),
-            data={"name": "   "},
+            data={
+                "name": "   ",
+                "repository_url": "git@github.com:owner/repository.git",
+            },
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_api_requires_github_repository(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertIn("GitHub repository", response.json()["detail"])
+        self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_api_rejects_non_github_repository_url(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge", "repository_url": "https://gitlab.com/owner/repository"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
+    def test_new_project_creates_associated_workflow_run(self):
+        project = Project.objects.create(
+            name="Workflow test",
+            repository_url="git@github.com:owner/repository.git",
+        )
+
+        self.assertEqual(project.workflow_run.project_id, project.pk)
+        self.assertEqual(project.workflow_run.status, "queued")
 
     def test_project_creation_api_rejects_name_longer_than_model_limit(self):
         response = self.client.post(

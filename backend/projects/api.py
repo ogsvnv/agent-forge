@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
 
 from projects.models import Project, ProjectStage
+from workflows.orchestration import normalize_github_repository_url
 
 
 def _serialize_project(project: Project, *, include_stages: bool = False) -> dict:
@@ -89,6 +90,20 @@ def project_list(request):
                 {"detail": "Укажите название проекта."},
                 status=HTTPStatus.BAD_REQUEST,
             )
+        if not fields["repository_url"]:
+            return JsonResponse(
+                {
+                    "detail": (
+                        "Укажите GitHub repository: он необходим для запуска "
+                        "AI-сотрудников."
+                    )
+                },
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        try:
+            normalize_github_repository_url(fields["repository_url"])
+        except ValueError as error:
+            return JsonResponse({"detail": str(error)}, status=HTTPStatus.BAD_REQUEST)
 
         for field, max_length in (("name", 160), ("repository_url", 500), ("default_branch", 255)):
             if len(fields[field]) > max_length:
