@@ -91,9 +91,7 @@ def _update_run_status(run: WorkflowRun) -> None:
     ):
         status = WorkflowRun.Status.WAITING
     elif run.project_id:
-        successful_keys = {
-            key for key, value in steps if value == WorkflowStep.Status.SUCCEEDED
-        }
+        successful_keys = {key for key, value in steps if value == WorkflowStep.Status.SUCCEEDED}
         status = (
             WorkflowRun.Status.SUCCEEDED
             if PROJECT_PIPELINE_KEYS.issubset(successful_keys)
@@ -180,11 +178,7 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = payload or {}
     with transaction.atomic():
-        step = (
-            WorkflowStep.objects.select_for_update()
-            .select_related("agent", "run")
-            .get(pk=step_id)
-        )
+        step = WorkflowStep.objects.select_for_update().select_related("agent", "run").get(pk=step_id)
 
         if external_id:
             existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()

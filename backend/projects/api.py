@@ -92,12 +92,7 @@ def project_list(request):  # noqa: PLR0911
             )
         if not fields["repository_url"]:
             return JsonResponse(
-                {
-                    "detail": (
-                        "Укажите GitHub repository: он необходим для запуска "
-                        "AI-сотрудников."
-                    )
-                },
+                {"detail": ("Укажите GitHub repository: он необходим для запуска AI-сотрудников.")},
                 status=HTTPStatus.BAD_REQUEST,
             )
         try:

@@ -30,13 +30,21 @@ def normalize_github_repository_url(repository_url: str) -> str:
     path = parsed.path.strip("/")
     repository_path = path.removesuffix(".git")
     if parsed.scheme == "ssh" and (
-        parsed.username == "git" and parsed.hostname == "github.com" and parsed.port is None
-        and not parsed.query and not parsed.fragment and GITHUB_PATH.fullmatch(repository_path)
+        parsed.username == "git"
+        and parsed.hostname == "github.com"
+        and parsed.port is None
+        and not parsed.query
+        and not parsed.fragment
+        and GITHUB_PATH.fullmatch(repository_path)
     ):
         return f"git@github.com:{repository_path}.git"
     if parsed.scheme == "https" and (
-        parsed.hostname == "github.com" and parsed.username is None and parsed.port is None
-        and not parsed.query and not parsed.fragment and GITHUB_PATH.fullmatch(repository_path)
+        parsed.hostname == "github.com"
+        and parsed.username is None
+        and parsed.port is None
+        and not parsed.query
+        and not parsed.fragment
+        and GITHUB_PATH.fullmatch(repository_path)
     ):
         return f"git@github.com:{repository_path}.git"
     raise ValueError(
@@ -49,17 +57,23 @@ def validate_base_branch(branch: str) -> str:
     """Reject branch names that the isolated DSH worker cannot safely use."""
     value = branch.strip()
     if (
-        not value or not GIT_BRANCH.fullmatch(value) or value.startswith(("-", "/"))
-        or value.endswith(("/", ".")) or ".." in value or "//" in value
+        not value
+        or not GIT_BRANCH.fullmatch(value)
+        or value.startswith(("-", "/"))
+        or value.endswith(("/", "."))
+        or ".." in value
+        or "//" in value
     ):
         raise ValueError("Указана некорректная основная ветка Git.")
     return value
 
 
 def _latest_branch(step: WorkflowStep, fallback: str) -> str:
-    event = step.events.filter(
-        source=WorkflowEvent.Source.DSH, event_type="dsh.completed"
-    ).order_by("-created_at").first()
+    event = (
+        step.events.filter(source=WorkflowEvent.Source.DSH, event_type="dsh.completed")
+        .order_by("-created_at")
+        .first()
+    )
     if event and isinstance(event.payload, dict):
         branch = event.payload.get("branch")
         if isinstance(branch, str) and branch:
@@ -82,26 +96,26 @@ def _build_prompt(run: WorkflowRun, spec, previous_steps: list[WorkflowStep]) ->
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
         for previous in previous_steps:
-            result = (
-                previous.result.strip()
-                or previous.last_message
-                or "Текстовый отчёт не получен."
+            result = previous.result.strip() or previous.last_message or "Текстовый отчёт не получен."
+            lines.extend(
+                [
+                    f"\n### {previous.agent.name}: {previous.title}",
+                    f"Ветка: {_latest_branch(previous, project.default_branch)}",
+                    result[:10000],
+                ]
             )
-            lines.extend([
-                f"\n### {previous.agent.name}: {previous.title}",
-                f"Ветка: {_latest_branch(previous, project.default_branch)}",
-                result[:10000],
-            ])
-    lines.extend([
-        "",
-        "ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА:",
-        "1. Перед работой прочитай AGENTS.md и относящиеся к задаче инструкции.",
-        "2. Уважай архитектуру, стиль и обратную совместимость репозитория.",
-        "3. Не раскрывай секреты, токены, приватные ключи и содержимое .env.",
-        "4. Не изменяй основную ветку, не выполняй merge и не публикуй в production.",
-        "5. Описывай только реально выполненные действия и результаты проверок.",
-        "6. В конце дай краткий отчёт на русском языке.",
-    ])
+    lines.extend(
+        [
+            "",
+            "ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА:",
+            "1. Перед работой прочитай AGENTS.md и относящиеся к задаче инструкции.",
+            "2. Уважай архитектуру, стиль и обратную совместимость репозитория.",
+            "3. Не раскрывай секреты, токены, приватные ключи и содержимое .env.",
+            "4. Не изменяй основную ветку, не выполняй merge и не публикуй в production.",
+            "5. Описывай только реально выполненные действия и результаты проверок.",
+            "6. В конце дай краткий отчёт на русском языке.",
+        ]
+    )
     if spec.output_contract:
         lines.extend(["", "ФОРМАТ РЕЗУЛЬТАТА:", spec.output_contract])
     return "\n".join(lines)
@@ -125,11 +139,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
     """Create the next employee step if its employee is currently available."""
     try:
         with transaction.atomic():
-            run = (
-                WorkflowRun.objects.select_for_update()
-                .select_related("project")
-                .get(pk=run_id)
-            )
+            run = WorkflowRun.objects.select_for_update().select_related("project").get(pk=run_id)
             if run.status in (
                 WorkflowRun.Status.SUCCEEDED,
                 WorkflowRun.Status.FAILED,
@@ -175,16 +185,12 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
                 Project.objects.filter(pk=project.pk).update(
                     status=Project.Status.ON_HOLD, updated_at=timezone.now()
                 )
-                ProjectStage.objects.filter(
-                    project=project, number__in=spec.stage_numbers
-                ).update(
+                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
                     status=ProjectStage.Status.BLOCKED,
                     last_message=f"Сотрудник {spec.agent_slug} не найден или отключён.",
                 )
                 return None
-            if WorkflowStep.objects.filter(
-                agent=agent, status__in=ACTIVE_STEP_STATUSES
-            ).exists():
+            if WorkflowStep.objects.filter(agent=agent, status__in=ACTIVE_STEP_STATUSES).exists():
                 return None
             try:
                 normalize_github_repository_url(project.repository_url)
@@ -248,8 +254,7 @@ def _dispatch_step(step_id: str) -> bool:
                 source=WorkflowEvent.Source.SYSTEM,
                 event_type="step.assigned",
                 message=(
-                    f"{step.agent.name} получил задачу «{step.title}» "
-                    f"по проекту «{project.name}»."
+                    f"{step.agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
                 ),
                 external_id=f"step-assigned:{step.pk}",
             )
@@ -272,10 +277,9 @@ def _dispatch_step(step_id: str) -> bool:
                 step_id=step_id,
                 source=WorkflowEvent.Source.SYSTEM,
                 event_type="step.failed",
-                message=(
-                    f"Не удалось передать задачу DSH Worker: "
-                    f"{type(error).__name__}: {error}"
-                )[:1000],
+                message=(f"Не удалось передать задачу DSH Worker: {type(error).__name__}: {error}")[
+                    :1000
+                ],
                 external_id=f"step-dispatch-failed:{step_id}",
             )
         except Exception:
@@ -291,7 +295,9 @@ def dispatch_ready_project_steps(limit: int = 100) -> int:
             run__project__isnull=False,
             status=WorkflowStep.Status.QUEUED,
             celery_task_id="",
-        ).order_by("created_at").values_list("pk", flat=True)[:limit]
+        )
+        .order_by("created_at")
+        .values_list("pk", flat=True)[:limit]
     )
     for step_id in pending_step_ids:
         if _dispatch_step(str(step_id)):
