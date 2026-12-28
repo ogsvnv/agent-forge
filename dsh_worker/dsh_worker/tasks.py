@@ -1,6 +1,7 @@
 """Execute DSH requests and relay their results to Django."""
 
 import fcntl
+from http import HTTPStatus
 import json
 import logging
 import os
@@ -43,12 +44,12 @@ def _report_failure(
             worker_id=worker_id,
         )
     except WorkerApiError as exc:
-        if exc.status_code is None or exc.status_code >= 500:
+        if exc.status_code is None or exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
             raise task.retry(
                 exc=exc,
                 countdown=API_RETRY_DELAY_SECONDS,
                 max_retries=API_MAX_RETRIES,
-            )
+            ) from exc
         if exc.code not in {"lease_lost", "step_terminal"}:
             logger.exception("Unable to report DSH failure for step %s", step_id)
     except Exception:
@@ -288,12 +289,12 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         if exc.code == "step_terminal":
             logger.info("DSH step %s is already terminal", step_uuid)
             return {"status": "already_terminal"}
-        if exc.status_code is None or exc.status_code >= 500:
+        if exc.status_code is None or exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
             raise self.retry(
                 exc=exc,
                 countdown=API_RETRY_DELAY_SECONDS,
                 max_retries=API_MAX_RETRIES,
-            )
+            ) from exc
         raise
     except SoftTimeLimitExceeded:
         _report_failure(
