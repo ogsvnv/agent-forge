@@ -79,6 +79,21 @@ class OfficeApiTests(TestCase):
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
         self.assertEqual(payload["counts"]["working"], 1)
 
+    def test_office_shows_vacation_status_for_idle_employee(self):
+        agent = AgentProfile.objects.get(slug="developer")
+        agent.is_on_vacation = True
+        agent.save(update_fields=("is_on_vacation",))
+
+        response = self.client.get(reverse("office-summary"))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        developer = next(
+            item for item in response.json()["agents"] if item["id"] == "developer"
+        )
+        self.assertTrue(developer["is_on_vacation"])
+        self.assertEqual(developer["status"], "В отпуске")
+        self.assertEqual(developer["task"], "Новые задания не назначаются.")
+
     def test_office_chat_returns_event_author_message_and_workflow_context(self):
         agent = AgentProfile.objects.get(slug="architect")
         run = WorkflowRun.objects.create(title="Подготовить архитектуру Agent Forge")
@@ -282,6 +297,59 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             },
             external_id=f"pipeline:{step.pk}:completed",
         )
+
+    def test_project_waits_when_next_employee_is_on_vacation_and_resumes_after_return(self):
+        project_manager = AgentProfile.objects.get(slug="project-manager")
+        project_manager.is_on_vacation = True
+        project_manager.save(update_fields=("is_on_vacation",))
+
+        self.assertEqual(self._dispatch_one(), 0)
+        self.assertFalse(self.run.steps.exists())
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
+        stage = self.project.stages.get(number=1)
+        self.assertEqual(stage.status, ProjectStage.Status.BLOCKED)
+        self.assertIn("в отпуске", stage.last_message)
+
+        project_manager.is_on_vacation = False
+        project_manager.save(update_fields=("is_on_vacation",))
+        self.assertEqual(self._dispatch_one(), 1)
+
+        step = self.run.steps.get(key="intake")
+        self.assertEqual(step.agent, project_manager)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.RUNNING)
+        self.assertEqual(
+            self.project.stages.get(number=1).status,
+            ProjectStage.Status.IN_PROGRESS,
+        )
+
+    def test_queued_workflow_step_is_not_sent_to_dsh_during_vacation(self):
+        developer = AgentProfile.objects.get(slug="developer")
+        developer.is_on_vacation = True
+        developer.save(update_fields=("is_on_vacation",))
+        step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=developer,
+            key="implementation",
+            title="Реализовать изменения",
+            status=WorkflowStep.Status.QUEUED,
+        )
+
+        self.assertEqual(self._dispatch_one(), 0)
+        step.refresh_from_db()
+        self.assertEqual(step.status, WorkflowStep.Status.QUEUED)
+        self.assertEqual(step.celery_task_id, "")
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
+
+        developer.is_on_vacation = False
+        developer.save(update_fields=("is_on_vacation",))
+        self.assertEqual(self._dispatch_one(), 1)
+        step.refresh_from_db()
+        self.assertTrue(step.celery_task_id)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.status, WorkflowRun.Status.RUNNING)
 
     def test_first_project_step_is_assigned_to_project_manager(self):
         self.assertEqual(self._dispatch_one(), 1)

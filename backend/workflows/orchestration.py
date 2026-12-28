@@ -12,7 +12,7 @@ from projects.models import Project, ProjectStage
 from workflows.client import enqueue_dsh_execution
 from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
-from workflows.pipeline import PROJECT_PIPELINE
+from workflows.pipeline import PROJECT_PIPELINE, PROJECT_PIPELINE_BY_KEY
 
 logger = logging.getLogger(__name__)
 GITHUB_PATH = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -246,7 +246,11 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 ProjectStage.objects.filter(project=project, number=1).update(
                     status=ProjectStage.Status.PENDING, last_message=""
                 )
-            agent = AgentProfile.objects.filter(slug=spec.agent_slug, is_active=True).first()
+            agent = (
+                AgentProfile.objects.select_for_update()
+                .filter(slug=spec.agent_slug, is_active=True)
+                .first()
+            )
             if agent is None:
                 run.status = WorkflowRun.Status.FAILED
                 run.save(update_fields=("status", "updated_at"))
@@ -256,6 +260,19 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
                     status=ProjectStage.Status.BLOCKED,
                     last_message=f"Сотрудник {spec.agent_slug} не найден или отключён.",
+                )
+                return None
+            if agent.is_on_vacation:
+                run.status = WorkflowRun.Status.WAITING
+                run.save(update_fields=("status", "updated_at"))
+                ProjectStage.objects.filter(
+                    project=project,
+                    number__in=spec.stage_numbers,
+                ).update(
+                    status=ProjectStage.Status.BLOCKED,
+                    last_message=(
+                        f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
+                    ),
                 )
                 return None
             if WorkflowStep.objects.filter(agent=agent, status__in=ACTIVE_STEP_STATUSES).exists():
@@ -321,13 +338,31 @@ def _dispatch_step(step_id: str) -> bool:
             project = step.run.project
             if project is None:
                 return False
+            agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
+            if agent.is_on_vacation:
+                spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
+                if spec:
+                    ProjectStage.objects.filter(
+                        project=project,
+                        number__in=spec.stage_numbers,
+                    ).update(
+                        status=ProjectStage.Status.BLOCKED,
+                        last_message=(
+                            f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
+                        ),
+                    )
+                WorkflowRun.objects.filter(pk=step.run_id).update(
+                    status=WorkflowRun.Status.WAITING,
+                    updated_at=timezone.now(),
+                )
+                return False
 
             record_workflow_event(
                 step_id=step.pk,
                 source=WorkflowEvent.Source.SYSTEM,
                 event_type="step.assigned",
                 message=(
-                    f"{step.agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
+                    f"{agent.name} получил задачу «{step.title}» по проекту «{project.name}»."
                 ),
                 external_id=f"step-assigned:{step.pk}",
             )
@@ -338,6 +373,18 @@ def _dispatch_step(step_id: str) -> bool:
             )
             WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
                 celery_task_id=task_id,
+                updated_at=timezone.now(),
+            )
+            spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
+            if spec:
+                _mark_stages_started(
+                    project, spec.stage_numbers, f"{agent.name} получил задачу: {step.title}."
+                )
+            Project.objects.filter(pk=project.pk).update(
+                status=Project.Status.ACTIVE, updated_at=timezone.now()
+            )
+            WorkflowRun.objects.filter(pk=step.run_id).update(
+                status=WorkflowRun.Status.RUNNING,
                 updated_at=timezone.now(),
             )
         return True
