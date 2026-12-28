@@ -255,3 +255,45 @@ class DshWorkerApiTests(TestCase):
         )
         self.assertEqual(invalid_version.status_code, HTTPStatus.BAD_REQUEST)
         self.assertEqual(invalid_event.status_code, HTTPStatus.BAD_REQUEST)
+
+
+    def test_cleanup_candidates_include_only_expired_terminal_steps(self):
+        old = timezone.now() - timedelta(days=8)
+        recent = timezone.now() - timedelta(days=2)
+        succeeded = WorkflowStep.objects.create(
+            run=self.run,
+            agent=AgentProfile.objects.get(slug="qa"),
+            key="old-success",
+            title="Old successful step",
+            status=WorkflowStep.Status.SUCCEEDED,
+            finished_at=old,
+        )
+        cancelled = WorkflowStep.objects.create(
+            run=WorkflowRun.objects.create(title="Cancelled run"),
+            agent=AgentProfile.objects.get(slug="designer"),
+            key="old-cancelled",
+            title="Old cancelled step",
+            status=WorkflowStep.Status.CANCELLED,
+            finished_at=timezone.now() - timedelta(days=2),
+        )
+        WorkflowStep.objects.filter(pk=self.step.pk).update(
+            status=WorkflowStep.Status.FAILED,
+            finished_at=recent,
+        )
+        response = self.post(
+            reverse("dsh-worker-cleanup-candidates"),
+            {"schema_version": "1.0"},
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(
+            set(response.json()["step_ids"]),
+            {str(succeeded.pk), str(cancelled.pk)},
+        )
+
+    def test_cleanup_candidates_require_worker_authentication(self):
+        response = self.post(
+            reverse("dsh-worker-cleanup-candidates"),
+            {"schema_version": "1.0"},
+            token="wrong",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)

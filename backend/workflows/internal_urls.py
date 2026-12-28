@@ -2,9 +2,14 @@
 
 from django.urls import path
 
-from workflows.worker_api import worker_event, worker_heartbeat
+from workflows.worker_api import (
+    worker_cleanup_candidates,
+    worker_event,
+    worker_heartbeat,
+)
 
 urlpatterns = [
     path("steps/<uuid:step_id>/events/", worker_event, name="dsh-worker-event"),
     path("steps/<uuid:step_id>/heartbeat/", worker_heartbeat, name="dsh-worker-heartbeat"),
+    path("cleanup/candidates/", worker_cleanup_candidates, name="dsh-worker-cleanup-candidates"),
 ]

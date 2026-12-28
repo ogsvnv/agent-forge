@@ -100,6 +100,10 @@ DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS = int(
     os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
 )
 DSH_SLOT = env_positive_int("DSH_SLOT", 1)
+DSH_WORKSPACE_RETENTION_DAYS = env_positive_int("DSH_WORKSPACE_RETENTION_DAYS", 7)
+DSH_CANCELLED_WORKSPACE_RETENTION_DAYS = env_positive_int(
+    "DSH_CANCELLED_WORKSPACE_RETENTION_DAYS", 1
+)
 
 CHANNEL_LAYERS = {
     "default": {
@@ -109,6 +113,9 @@ CHANNEL_LAYERS = {
 }
 
 CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_ROUTES = {
+    "dsh_worker.tasks.cleanup_workspaces": {"queue": "dsh"},
+}
 CELERY_TASK_IGNORE_RESULT = True
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
@@ -121,6 +128,10 @@ CELERY_BEAT_SCHEDULE = {
     "project-workflow-dispatcher": {
         "task": "workflows.tasks.dispatch_project_workflows",
         "schedule": 30.0,
+    },
+    "dsh-workspace-cleanup": {
+        "task": "dsh_worker.tasks.cleanup_workspaces",
+        "schedule": 86400.0,
     },
 }
 

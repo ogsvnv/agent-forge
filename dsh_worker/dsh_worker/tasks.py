@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import socket
+import shutil
 import tempfile
 import threading
 import uuid
@@ -15,7 +16,7 @@ from typing import Any
 from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
 
-from dsh_worker.api import WorkerApiError
+from dsh_worker.api import WorkerApiClient, WorkerApiError
 from dsh_worker.celery import app
 from dsh_worker.events import report_event, report_heartbeat
 
@@ -318,3 +319,58 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         heartbeat_stop.set()
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=1)
+
+
+
+def _remove_workspace_path(path: Path, expected_parent: Path) -> None:
+    """Remove a single workspace-owned path without following symlinks."""
+    if path.parent.resolve() != expected_parent.resolve():
+        raise ValueError(f"Refusing to remove path outside workspace root: {path}")
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
+
+
+@app.task(name="dsh_worker.tasks.cleanup_workspaces")
+def cleanup_workspaces() -> int:
+    """Remove only workspaces Django confirms are old and terminal."""
+    step_ids = WorkerApiClient().cleanup_candidates()
+    workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
+    dsh_home_root = Path(os.getenv("DSH_HOME", "/dsh-home"))
+    state_root = workspace_root / ".state"
+    workspace_root.mkdir(parents=True, exist_ok=True)
+
+    removed = 0
+    for step_id in step_ids:
+        try:
+            step_uuid = uuid.UUID(step_id)
+        except (ValueError, TypeError, AttributeError):
+            logger.warning("Ignoring invalid workspace cleanup ID: %r", step_id)
+            continue
+
+        workspace = workspace_root / str(step_uuid)
+        dsh_home = dsh_home_root / str(step_uuid)
+        state_file = state_root / f"{step_uuid}.json"
+        lock_path = workspace_root / f".{step_uuid}.lock"
+
+        try:
+            with lock_path.open("a", encoding="utf-8") as lock_file:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    logger.info("Skipping locked DSH workspace %s", step_uuid)
+                    continue
+
+                _remove_workspace_path(workspace, workspace_root)
+                _remove_workspace_path(dsh_home, dsh_home_root)
+                _remove_workspace_path(state_file, state_root)
+                lock_path.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            logger.exception("Unable to clean DSH workspace %s", step_uuid)
+
+    logger.info("Removed %s expired DSH workspaces", removed)
+    return removed
