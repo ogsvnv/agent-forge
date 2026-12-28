@@ -1,0 +1,198 @@
+"""Tests for the authenticated DSH Worker JSON API."""
+
+import json
+from datetime import timedelta
+from http import HTTPStatus
+
+from agents.models import AgentProfile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+
+
+@override_settings(DSH_WORKER_API_TOKEN="test-worker-token")
+class DshWorkerApiTests(TestCase):
+    def setUp(self):
+        agent = AgentProfile.objects.get(slug="developer")
+        self.run = WorkflowRun.objects.create(title="Worker API")
+        self.step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=agent,
+            key="implementation",
+            title="Implement feature",
+        )
+        self.worker_id = "dsh-worker-test:123:task-1"
+        self.event_url = reverse("dsh-worker-event", args=(self.step.pk,))
+        self.heartbeat_url = reverse("dsh-worker-heartbeat", args=(self.step.pk,))
+
+    def post(self, url, payload, token="test-worker-token"):
+        headers = {}
+        if token:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        return self.client.post(
+            url,
+            data=json.dumps(payload),
+            content_type="application/json",
+            **headers,
+        )
+
+    def test_worker_api_rejects_missing_or_invalid_token(self):
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": self.worker_id,
+            "event_type": "dsh.started",
+            "event_id": "event-1",
+            "payload": {},
+        }
+        self.assertEqual(
+            self.post(self.event_url, payload, token="").status_code,
+            HTTPStatus.UNAUTHORIZED,
+        )
+        self.assertEqual(
+            self.post(self.event_url, payload, token="wrong").status_code,
+            HTTPStatus.UNAUTHORIZED,
+        )
+
+    @override_settings(DSH_WORKER_API_TOKEN="")
+    def test_worker_api_fails_closed_when_token_is_not_configured(self):
+        response = self.post(
+            self.event_url,
+            {"schema_version": "1.0", "worker_id": self.worker_id},
+        )
+        self.assertEqual(response.status_code, HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def test_start_event_claims_step_and_returns_json_status(self):
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "message": "DSH начал работу.",
+                "event_id": "event-started-1",
+                "payload": {"session_id": "session-1"},
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["schema_version"], "1.0")
+        self.assertEqual(response.json()["step_status"], WorkflowStep.Status.RUNNING)
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.worker_id, self.worker_id)
+        self.assertIsNotNone(self.step.heartbeat_at)
+        self.assertEqual(self.step.dsh_session_id, "session-1")
+
+    def test_heartbeat_updates_only_for_current_worker(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-heartbeat",
+            },
+        )
+        old_timestamp = timezone.now() - timedelta(minutes=2)
+        WorkflowStep.objects.filter(pk=self.step.pk).update(heartbeat_at=old_timestamp)
+
+        response = self.post(
+            self.heartbeat_url,
+            {"schema_version": "1.0", "worker_id": self.worker_id},
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.step.refresh_from_db()
+        self.assertGreater(self.step.heartbeat_at, old_timestamp)
+
+        stale = self.post(
+            self.heartbeat_url,
+            {"schema_version": "1.0", "worker_id": "another-worker"},
+        )
+        self.assertEqual(stale.status_code, HTTPStatus.CONFLICT)
+
+    def test_non_start_event_requires_current_worker_ownership(self):
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.progress",
+                "event_id": "event-progress-without-start",
+            },
+        )
+        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(WorkflowEvent.objects.count(), 0)
+
+    def test_duplicate_events_are_idempotent(self):
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": self.worker_id,
+            "event_type": "dsh.started",
+            "event_id": "event-idempotent",
+        }
+        first = self.post(self.event_url, payload)
+        second = self.post(self.event_url, payload)
+        self.assertEqual(first.status_code, HTTPStatus.OK)
+        self.assertEqual(second.status_code, HTTPStatus.OK)
+        self.assertEqual(WorkflowEvent.objects.count(), 1)
+
+    def test_completion_persists_result_and_releases_worker_ownership(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-completion",
+            },
+        )
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.completed",
+                "message": "Готово.",
+                "event_id": "event-completed",
+                "payload": {"result": "Результат задачи."},
+            },
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, WorkflowStep.Status.SUCCEEDED)
+        self.assertEqual(self.step.result, "Результат задачи.")
+        self.assertEqual(self.step.worker_id, "")
+
+        late_event = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.progress",
+                "event_id": "event-late",
+            },
+        )
+        self.assertEqual(late_event.status_code, HTTPStatus.CONFLICT)
+
+    def test_invalid_json_contract_is_rejected(self):
+        invalid_version = self.post(
+            self.event_url,
+            {
+                "schema_version": "2.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-version",
+            },
+        )
+        invalid_event = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": ["not", "a", "string"],
+                "event_id": "event-invalid-type",
+            },
+        )
+        self.assertEqual(invalid_version.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(invalid_event.status_code, HTTPStatus.BAD_REQUEST)

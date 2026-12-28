@@ -3,11 +3,13 @@
 import json
 import logging
 import re
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from projects.models import Project, ProjectStage
@@ -16,6 +18,11 @@ from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
 
 logger = logging.getLogger(__name__)
+
+
+class WorkerLeaseLost(Exception):
+    """Raised when an event comes from a worker that no longer owns the step."""
+
 
 ACTIVE_STEP_STATUSES = (
     WorkflowStep.Status.QUEUED,
@@ -183,12 +190,32 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     message: str = "",
     payload: dict[str, Any] | None = None,
     external_id: str | None = None,
+    expected_worker_id: str | None = None,
+    allow_worker_takeover: bool = False,
 ) -> WorkflowEvent:
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = dict(payload or {})
     with transaction.atomic():
         step_query = WorkflowStep.objects.select_for_update().select_related("agent", "run")
         step = step_query.get(pk=step_id)
+
+        if expected_worker_id:
+            if allow_worker_takeover:
+                if step.status in TERMINAL_STEP_STATUSES:
+                    raise WorkerLeaseLost("Этап уже завершён.")
+                if step.worker_id and step.worker_id != expected_worker_id:
+                    lease_timeout = timedelta(
+                        seconds=settings.DSH_WORKER_LEASE_TIMEOUT_SECONDS
+                    )
+                    lease_is_active = (
+                        step.heartbeat_at is not None
+                        and timezone.now() - step.heartbeat_at < lease_timeout
+                    )
+                    if lease_is_active:
+                        raise WorkerLeaseLost("Этап ещё принадлежит активному Worker.")
+                step.worker_id = expected_worker_id
+            elif step.worker_id != expected_worker_id:
+                raise WorkerLeaseLost("Worker больше не владеет этим этапом.")
 
         if external_id:
             existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
@@ -242,6 +269,15 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         )
 
         update_fields = set()
+        if expected_worker_id:
+            if target_status in TERMINAL_STEP_STATUSES:
+                step.worker_id = ""
+                update_fields.add("worker_id")
+            else:
+                step.heartbeat_at = timezone.now()
+                update_fields.add("heartbeat_at")
+                if allow_worker_takeover:
+                    update_fields.add("worker_id")
         if target_status and step.status not in TERMINAL_STEP_STATUSES:
             step.status = target_status
             update_fields.add("status")
