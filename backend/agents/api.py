@@ -141,6 +141,9 @@ def _name_update(payload, updates: dict) -> str | None:
 
 
 def _position_update(payload, updates: dict) -> str | None:
+    if "position_id" not in payload and "role" not in payload:
+        return None
+    pending = False
     if "position_id" in payload:
         try:
             position_id = int(payload["position_id"])
@@ -149,18 +152,20 @@ def _position_update(payload, updates: dict) -> str | None:
         position = AgentPosition.objects.filter(pk=position_id).first()
         if position is None:
             return "Должность не найдена."
-    elif "role" in payload:
+    else:
         role = payload["role"]
         if not isinstance(role, str) or not role.strip():
             return "Укажите должность сотрудника."
         role = role.strip()
         if len(role) > MAX_EMPLOYEE_ROLE_LENGTH:
             return f"Должность должна быть до {MAX_EMPLOYEE_ROLE_LENGTH} символов."
-        position = _get_or_create_position(role)
-    else:
-        return None
-    updates["position"] = position
-    updates["role"] = position.name
+        # Defer creation until the transaction in _update_profile so a later
+        # validation failure cannot leave an orphan position behind.
+        updates["_pending_role"] = role
+        pending = True
+    if not pending:
+        updates["position"] = position
+        updates["role"] = position.name
     return None
 
 
@@ -370,15 +375,17 @@ def _parse_patch_payload(request) -> tuple[dict | QueryDict, object | None] | No
         return (payload, None) if payload is not None else None
     # Django populates request.POST/FILES only for POST, so parse
     # form-encoded PATCH bodies explicitly.
-    if request.content_type in (
-        "multipart/form-data",
-        "application/x-www-form-urlencoded",
-    ):
+    if request.content_type == "multipart/form-data":
         try:
             payload, uploaded_files = request.parse_file_upload(request.META, BytesIO(request.body))
         except (MultiPartParserError, UnicodeDecodeError, ValueError):
             return None
         return payload, uploaded_files.get("avatar")
+    if request.content_type == "application/x-www-form-urlencoded":
+        try:
+            return QueryDict(request.body.decode("utf-8")), None
+        except UnicodeDecodeError:
+            return None
     return QueryDict(), None
 
 
@@ -411,6 +418,10 @@ def _update_profile(agent, payload, uploaded_avatar):
     old_avatar_storage = agent.avatar.storage if agent.avatar else None
     with transaction.atomic():
         agent = AgentProfile.objects.select_for_update().get(pk=agent.pk)
+        if "_pending_role" in updates:
+            position = _get_or_create_position(updates.pop("_pending_role"))
+            updates["position"] = position
+            updates["role"] = position.name
         for field, value in updates.items():
             setattr(agent, field, value)
         agent.save(update_fields=(*updates, "updated_at"))

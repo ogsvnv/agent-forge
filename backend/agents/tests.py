@@ -371,6 +371,45 @@ class AgentDirectoryApiTests(TestCase):
         )
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
 
+    def test_profile_edit_accepts_urlencoded_patch(self):
+        position = AgentPosition.objects.get(workflow_key="reviewer")
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data=f"position_id={position.pk}",
+            content_type="application/x-www-form-urlencoded",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertEqual(self.agent.position_id, position.pk)
+        self.assertEqual(self.agent.role, position.name)
+
+    def test_rejected_profile_edit_does_not_create_position(self):
+        avatar = SimpleUploadedFile(
+            "avatar.png",
+            b"not-an-image",
+            content_type="image/png",
+        )
+        positions_before = AgentPosition.objects.count()
+
+        response = self._patch_multipart(
+            self.agent.slug, {"role": "Должность-сирота", "avatar": avatar}
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(AgentPosition.objects.count(), positions_before)
+        self.assertFalse(AgentPosition.objects.filter(name="Должность-сирота").exists())
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"role": "Должность-сирота", "duties": "x" * 50001},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(AgentPosition.objects.count(), positions_before)
+
     def test_agent_detail_returns_profile_and_tasks(self):
         task = AgentTask.objects.create(
             agent=self.agent,
