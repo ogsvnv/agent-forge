@@ -200,7 +200,7 @@ class DshWorkerApiTests(TestCase):
         self.assertEqual(first.json()["event_id"], second.json()["event_id"])
         self.assertEqual(WorkflowEvent.objects.count(), 2)
 
-    def test_worker_cannot_take_over_a_fresh_lease(self):
+    def test_new_worker_claims_step_and_fences_previous_worker(self):
         self.post(
             self.event_url,
             {
@@ -210,7 +210,7 @@ class DshWorkerApiTests(TestCase):
                 "event_id": "event-started-lease-owner",
             },
         )
-        response = self.post(
+        replacement = self.post(
             self.event_url,
             {
                 "schema_version": "1.0",
@@ -219,8 +219,20 @@ class DshWorkerApiTests(TestCase):
                 "event_id": "event-started-replacement",
             },
         )
+        stale_event = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.progress",
+                "event_id": "event-old-worker-progress",
+            },
+        )
 
-        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(replacement.status_code, HTTPStatus.OK)
+        self.assertEqual(stale_event.status_code, HTTPStatus.CONFLICT)
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.worker_id, "replacement-worker")
 
     def test_invalid_json_contract_is_rejected(self):
         invalid_version = self.post(

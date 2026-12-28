@@ -140,7 +140,7 @@ def worker_event(request, step_id):  # noqa: PLR0911
     except WorkflowStep.DoesNotExist:
         return JsonResponse({"detail": "Этап workflow не найден."}, status=404)
     except WorkerLeaseLost as exc:
-        return JsonResponse({"detail": str(exc)}, status=409)
+        return JsonResponse({"detail": str(exc), "code": exc.code}, status=409)
 
     step_status = WorkflowStep.objects.only("status").get(pk=step_id).status
     return JsonResponse(
