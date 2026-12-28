@@ -1,6 +1,6 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
 
   type AgentId = "project-manager" | "architect" | "developer" | "reviewer" | "tester" | "release";
   type AgentState = "working" | "review" | "idle";
@@ -18,7 +18,13 @@
   type OfficeEvent = {
     id: string;
     agent: string;
+    role: string;
     message: string;
+    run_title: string;
+    step_title: string;
+    event_type: string;
+    source: string;
+    source_label: string;
     created_at: string;
   };
   type OfficeSnapshot = {
@@ -35,6 +41,7 @@
   let isConnected = $state(false);
   let isLoading = $state(true);
   let loadError = $state("");
+  let chatMessagesElement: HTMLDivElement | undefined;
 
   const selectedAgent: Agent | undefined = $derived(
     agents.find((agent) => agent.id === selectedAgentId)
@@ -52,9 +59,16 @@
   }
 
   async function refreshOffice(): Promise<void> {
+    const keepChatAtBottom = chatMessagesElement
+      ? chatMessagesElement.scrollHeight -
+        chatMessagesElement.scrollTop -
+        chatMessagesElement.clientHeight < 80
+      : true;
+
     try {
       const response = await fetch("/api/v1/office/", {
-        headers: { Accept: "application/json" }
+        headers: { Accept: "application/json" },
+        cache: "no-store"
       });
       if (!response.ok) {
         throw new Error("Не удалось загрузить состояние офиса (" + response.status + ").");
@@ -62,11 +76,15 @@
 
       const snapshot: OfficeSnapshot = await response.json();
       agents = snapshot.agents;
-      events = snapshot.events;
+      events = snapshot.events.reverse();
       if (!agents.some((agent) => agent.id === selectedAgentId)) {
         selectedAgentId = agents[0]?.id ?? null;
       }
       loadError = "";
+      await tick();
+      if (keepChatAtBottom && chatMessagesElement) {
+        chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+      }
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки офиса.";
     } finally {
@@ -435,21 +453,52 @@
       </div>
     </section>
 
-    <section class="panel activity-panel" aria-labelledby="activity-title">
-      <div class="panel-heading">
-        <div><h2 id="activity-title">Активность команды</h2><p>События Celery и DSH</p></div>
-        <span class="team-count">{events.length.toString().padStart(2, "0")}</span>
+    <section class="panel chat-panel" aria-labelledby="chat-title">
+      <div class="panel-heading chat-heading">
+        <div>
+          <h2 id="chat-title">Чат команды</h2>
+          <p>Сообщения и отчёты сотрудников по рабочим задачам</p>
+        </div>
+        <span class="chat-live" class:disconnected={!isConnected}>
+          <i></i>{isConnected ? "LIVE" : "OFFLINE"}
+        </span>
       </div>
-      <div class="activity-list">
-        {#if events.length}
+
+      <div
+        class="chat-history"
+        bind:this={chatMessagesElement}
+        aria-live="polite"
+        aria-relevant="additions text"
+        aria-label="История сообщений сотрудников"
+      >
+        {#if isLoading && events.length === 0}
+          <p class="empty-events">Загружаем историю команды…</p>
+        {:else if events.length}
           {#each events as event (event.id)}
-            <article class="activity-item">
-              <span class="activity-marker"></span>
-              <div><p><strong>{event.agent}</strong> {event.message}</p><small>{formatEventTime(event.created_at)}</small></div>
+            <article
+              class="chat-message"
+              class:failed={event.event_type.includes("failed")}
+              class:completed={event.event_type.includes("completed") || event.event_type.includes("succeeded")}
+            >
+              <div class="chat-message-meta">
+                <div class="chat-author">
+                  <strong>{event.agent}</strong>
+                  <small>{event.role}</small>
+                </div>
+                <time datetime={event.created_at}>{formatEventTime(event.created_at)}</time>
+              </div>
+              <p>{event.message}</p>
+              <div class="chat-context">
+                <span>{event.run_title}</span>
+                <span>{event.step_title}</span>
+                <span class="source-badge">{event.source_label}</span>
+              </div>
             </article>
           {/each}
         {:else}
-          <p class="empty-events">Событий пока нет.</p>
+          <p class="empty-events">
+            Сообщений пока нет. Они появятся, когда сотрудники начнут выполнять задания.
+          </p>
         {/if}
       </div>
     </section>
@@ -479,7 +528,7 @@
   .stat-card small.state-idle::before { background: #aab4ad; }
 
   .office-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(285px, .85fr); align-items: start; gap: 15px; }
-  .floor-panel, .team-panel, .activity-panel { min-width: 0; overflow: hidden; }
+  .floor-panel, .team-panel, .chat-panel { min-width: 0; overflow: hidden; }
   .panel-heading { display: flex; min-height: 77px; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 18px; }
   .panel-heading h2 { margin: 0; color: #34473b; font: 600 14px "Space Grotesk", sans-serif; }
   .panel-heading p { margin: 5px 0 0; color: #97a198; font-size: 10px; }
@@ -557,13 +606,24 @@
   .details-task strong { color: #69796d; font-size: 9px; }
   .details-task p { margin: 5px 0 0; color: #859188; font-size: 10px; line-height: 1.6; }
 
-  .activity-panel .panel-heading { min-height: 65px; }
-  .activity-list { display: grid; gap: 13px; padding: 3px 17px 17px; }
-  .activity-item { display: flex; align-items: flex-start; gap: 9px; }
-  .activity-marker { width: 7px; height: 7px; flex: 0 0 auto; margin-top: 4px; border-radius: 50%; background: #77ad83; box-shadow: 0 0 0 4px #77ad831a; }
-  .activity-item p { margin: 0; color: #819087; font-size: 10px; line-height: 1.5; }
-  .activity-item p strong { color: #54665a; font-weight: 650; }
-  .activity-item small { display: block; margin-top: 4px; color: #a2aca4; font-size: 9px; }
+  .chat-heading { min-height: 65px; }
+  .chat-live { display: inline-flex; align-items: center; gap: 6px; color: #2d7955; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
+  .chat-live i { width: 6px; height: 6px; border-radius: 50%; background: #58a879; }
+  .chat-live.disconnected { color: #9a7950; }
+  .chat-live.disconnected i { background: #d7a34e; }
+  .chat-history { display: grid; align-content: start; gap: 10px; max-height: 470px; overflow-y: auto; padding: 13px; background: #fafbf9; overscroll-behavior: contain; }
+  .chat-message { min-width: 0; padding: 11px 12px; border: 1px solid #e5ebe4; border-radius: 11px; background: #fff; }
+  .chat-message.completed { border-color: #dceadd; background: #fcfefb; }
+  .chat-message.failed { border-color: #f0deda; background: #fffdfc; }
+  .chat-message-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .chat-author { display: grid; min-width: 0; gap: 3px; }
+  .chat-author strong { overflow: hidden; color: #425748; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-author small { color: #9aa49c; font-size: 8px; }
+  .chat-message time { flex: 0 0 auto; color: #a0aaa2; font-size: 8px; }
+  .chat-message > p { margin: 9px 0; color: #66766b; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+  .chat-context { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .chat-context span { max-width: 100%; overflow: hidden; padding: 4px 6px; border-radius: 5px; color: #849187; background: #f2f5f1; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-context .source-badge { color: #52765a; background: #edf5eb; font-weight: 700; }
 
   .live-badge { color: #2d7955; background: #edf7ef; }
   .live-badge i { background: #58a879; }
@@ -571,7 +631,7 @@
   .live-badge.disconnected i { background: #d7a34e; }
   .connection-notice { margin-top: 15px; padding: 12px 15px; border: 1px solid #dcebdd; border-radius: 9px; color: #52765a; background: #f2f8f1; font-size: 11px; line-height: 1.55; }
   .connection-notice.disconnected { border-color: #eee4cb; color: #8a7652; background: #fbf7ec; }
-  .empty-events { color: #98a39b; font-size: 10px; }
+  .empty-events { margin: 0; padding: 20px 8px; color: #98a39b; font-size: 10px; line-height: 1.6; text-align: center; }
 
   @media (max-width: 1120px) {
     .office-layout { grid-template-columns: minmax(0, 1.4fr) minmax(260px, .9fr); }
@@ -589,6 +649,7 @@
     .panel-heading { align-items: flex-start; flex-direction: column; }
     .map-tools { align-self: flex-end; }
     .office-side { grid-template-columns: 1fr; }
+    .chat-history { max-height: 400px; }
     .floor-svg { min-width: 660px; }
     .map-viewport { padding: 6px; }
     .map-hint { display: none; }
