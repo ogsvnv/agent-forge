@@ -140,7 +140,8 @@ def _build_prompt(
                 "git user.name и user.email, создай первый commit. После этого создай приватный "
                 "репозиторий через GitHub CLI: gh repo create <repo-name> --private --source=. "
                 "--remote=origin --push. Для авторизации используй уже доступный в окружении "
-                "GITHUB_TOKEN. Не печатай токен. Получи фактический URL репозитория и default branch."
+                "GITHUB_TOKEN. Не печатай токен. Получи фактический URL репозитория "
+                "и default branch."
                 if not project.repository_url and spec.key == "intake"
                 else (
                     f"6. Клонируй {project.repository_url or 'указанный GitHub repository'} "
