@@ -13,7 +13,10 @@ from projects.models import Project, ProjectStage
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
-from workflows.orchestration import dispatch_ready_project_steps, normalize_github_repository_url
+from workflows.orchestration import (
+    dispatch_ready_project_steps,
+    normalize_github_repository_url,
+)
 from workflows.pipeline import PROJECT_PIPELINE
 from workflows.signals import on_task_postrun, on_task_prerun
 
@@ -232,7 +235,7 @@ class WorkflowStepConstraintTests(TestCase):
 
 
 class ProjectWorkflowOrchestrationTests(TestCase):
-    """Verify the project employee pipeline is sequential and result-aware."""
+    """Verify project workflow dispatch, handoff context, and quality gates."""
 
     def setUp(self):
         self.project = Project.objects.create(

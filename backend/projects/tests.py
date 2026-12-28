@@ -1,6 +1,7 @@
 """Tests for project management and its eight persisted stages."""
 
 from http import HTTPStatus
+from unittest.mock import patch
 
 from agents.models import AgentProfile
 from django.contrib.auth import get_user_model
@@ -98,21 +99,28 @@ class ProjectApiTests(TestCase):
     def test_project_creation_api_rejects_non_github_repository_url(self):
         response = self.client.post(
             reverse("projects-list"),
-            data={"name": "Agent Forge", "repository_url": "https://gitlab.com/owner/repository"},
+            data={
+                "name": "Agent Forge",
+                "repository_url": "https://gitlab.com/owner/repository",
+            },
             content_type="application/json",
         )
 
         self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
         self.assertFalse(Project.objects.exists())
 
-    def test_new_project_creates_associated_workflow_run(self):
-        project = Project.objects.create(
-            name="Workflow test",
-            repository_url="git@github.com:owner/repository.git",
-        )
+    def test_project_creation_creates_associated_workflow(self):
+        with (
+            patch("workflows.tasks.dispatch_project_workflows.delay") as dispatch,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            project = Project.objects.create(
+                name="Workflow lifecycle",
+                repository_url="git@github.com:owner/repository.git",
+            )
 
-        self.assertEqual(project.workflow_run.project_id, project.pk)
         self.assertEqual(project.workflow_run.status, "queued")
+        dispatch.assert_called_once_with()
 
     def test_project_creation_api_rejects_name_longer_than_model_limit(self):
         response = self.client.post(
