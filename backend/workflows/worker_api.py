@@ -114,11 +114,7 @@ def worker_event(request, step_id):  # noqa: PLR0911
             {"detail": "Поле message должно содержать не более 2000 символов."},
             status=400,
         )
-    if (
-        not isinstance(event_id, str)
-        or not event_id.strip()
-        or len(event_id) > MAX_EVENT_ID_LENGTH
-    ):
+    if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > MAX_EVENT_ID_LENGTH:
         return JsonResponse(
             {"detail": "Поле event_id обязательно и не должно превышать 255 символов."},
             status=400,

@@ -83,9 +83,7 @@ class WorkerApiClient:
                     raise error from exc
                 last_error = error
             except (URLError, TimeoutError, OSError) as exc:
-                last_error = WorkerApiError(
-                    f"Worker API недоступен: {type(exc).__name__}"
-                )
+                last_error = WorkerApiError(f"Worker API недоступен: {type(exc).__name__}")
                 if attempt == MAX_REQUEST_ATTEMPTS - 1:
                     raise last_error from exc
             if attempt < MAX_REQUEST_ATTEMPTS - 1:

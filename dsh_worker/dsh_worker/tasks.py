@@ -19,9 +19,7 @@ from dsh_worker.celery import app
 from dsh_worker.events import report_event, report_heartbeat
 
 logger = logging.getLogger(__name__)
-HEARTBEAT_INTERVAL_SECONDS = int(
-    os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
-)
+HEARTBEAT_INTERVAL_SECONDS = int(os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20"))
 API_RETRY_DELAY_SECONDS = 5
 API_MAX_RETRIES = 10
 if HEARTBEAT_INTERVAL_SECONDS <= 0:
