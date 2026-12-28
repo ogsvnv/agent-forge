@@ -5,12 +5,12 @@ from http import HTTPStatus
 from uuid import UUID
 
 from accounts.decorators import api_login_required
+from agents.models import AgentPosition, AgentProfile
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods
 
-from agents.models import AgentPosition, AgentProfile
 from projects.models import Project, ProjectTask
 
 MAX_TITLE_LENGTH = 160
@@ -151,7 +151,7 @@ def task_options(request):
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def task_list(request):
+def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""
     if request.method == "GET":
         tasks = ProjectTask.objects.select_related("project", "position", "executor").all()
@@ -213,7 +213,7 @@ def task_list(request):
 
 @api_login_required
 @require_http_methods(["PATCH", "DELETE"])
-def task_detail(request, task_id):
+def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     """Update or delete a company-wide project task."""
     task = get_object_or_404(
         ProjectTask.objects.select_related("project", "position", "executor"),
