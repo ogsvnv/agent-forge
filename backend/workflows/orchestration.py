@@ -203,9 +203,9 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911
                 Project.objects.filter(pk=project.pk).update(
                     status=Project.Status.ON_HOLD, updated_at=timezone.now()
                 )
-                ProjectStage.objects.filter(
-                    project=project, number__in=spec.stage_numbers
-                ).update(status=ProjectStage.Status.BLOCKED, last_message=str(error))
+                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
+                    status=ProjectStage.Status.BLOCKED, last_message=str(error)
+                )
                 return None
             previous_steps = [
                 step for step in steps if step.status == WorkflowStep.Status.SUCCEEDED

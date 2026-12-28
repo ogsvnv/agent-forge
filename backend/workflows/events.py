@@ -192,8 +192,13 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         target_status = EVENT_STATUS.get(event_type)
         result_text = event_payload.get("result")
         gate_error = None
-        if event_type == "dsh.completed" and isinstance(result_text, str):
-            gate_error = _quality_gate(step, result_text)
+        if (
+            source == WorkflowEvent.Source.DSH
+            and event_type == "dsh.completed"
+            and step.key in {"review", "testing"}
+        ):
+            gate_result = result_text if isinstance(result_text, str) else ""
+            gate_error = _quality_gate(step, gate_result)
             if gate_error:
                 target_status = WorkflowStep.Status.FAILED
                 text = f"{text}\n\n{gate_error}"[:2000]

@@ -357,6 +357,61 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             ProjectStage.Status.BLOCKED,
         )
 
+
+
+    def test_review_without_result_payload_fails_closed(self):
+        reviewer = AgentProfile.objects.get(slug="reviewer")
+        step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=reviewer,
+            key="review",
+            title="Проверить изменения",
+            sequence=50,
+        )
+
+        event = record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="DSH завершил ревью без отчёта.",
+            external_id="review-missing-result",
+        )
+
+        step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(event.event_type, "step.failed")
+        self.assertEqual(step.status, WorkflowStep.Status.FAILED)
+        self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
+        self.assertEqual(self.project.status, Project.Status.ON_HOLD)
+        self.assertFalse(self.run.steps.filter(key="release").exists())
+
+    def test_qa_without_result_payload_fails_closed(self):
+        tester = AgentProfile.objects.get(slug="tester")
+        step = WorkflowStep.objects.create(
+            run=self.run,
+            agent=tester,
+            key="testing",
+            title="Проверить качество",
+            sequence=60,
+        )
+
+        event = record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="DSH завершил QA без отчёта.",
+            external_id="qa-missing-result",
+        )
+
+        step.refresh_from_db()
+        self.run.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(event.event_type, "step.failed")
+        self.assertEqual(step.status, WorkflowStep.Status.FAILED)
+        self.assertEqual(self.run.status, WorkflowRun.Status.FAILED)
+        self.assertEqual(self.project.status, Project.Status.ON_HOLD)
+
     def test_project_without_repository_waits_and_resumes_after_url_is_added(self):
         project = Project.objects.create(name="Project without repository")
         run = project.workflow_run
