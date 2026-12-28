@@ -1,6 +1,6 @@
 """Add Director, employee avatars, and Markdown instructions."""
 
-from django.db import migrations, models
+from django.db import migrations, models  # noqa: I001
 
 DEFAULT_INSTRUCTIONS = {
     "director": (

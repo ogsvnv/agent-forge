@@ -1,6 +1,6 @@
 """Add employee duties, avatars, HR, and personal task tracking."""
 
-from django.db import migrations, models
+from django.db import migrations, models  # noqa: I001
 
 DEFAULT_DUTIES = {
     "project-manager": (
