@@ -357,7 +357,6 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             ProjectStage.Status.BLOCKED,
         )
 
-
     def test_review_without_result_payload_fails_closed(self):
         reviewer = AgentProfile.objects.get(slug="reviewer")
         step = WorkflowStep.objects.create(
