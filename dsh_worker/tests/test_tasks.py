@@ -128,7 +128,7 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     monkeypatch.setenv("DSH_API_PROTOCOL", "openai-completions")
     monkeypatch.setenv("DSH_OPENAI_COMPAT_PROVIDER", "my-gateway")
     monkeypatch.setenv("DSH_PROVIDER_BASE_URL", "https://gateway.example/v1")
-    monkeypatch.setenv("DSH_PROVIDER_API_KEY_ENV", "GATEWAY_API_KEY")
+    monkeypatch.setenv("OPENAI_COMPAT_API_KEY", "gateway-secret")
     monkeypatch.setenv("DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens")
     monkeypatch.setenv("DSH_MODEL_CONTEXT_WINDOW", "131072")
     monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
@@ -172,7 +172,7 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     assert "provider: \"my-gateway\"" in patch
     assert "api: \"openai-completions\"" in patch
     assert "baseURL: \"https://gateway.example/v1\"" in patch
-    assert "apiKeyEnv: \"GATEWAY_API_KEY\"" in patch
+    assert "apiKeyEnv: \"OPENAI_COMPAT_API_KEY\"" in patch
     assert "maxTokensField: \"max_tokens\"" in patch
     assert "maxTokens: 4096" in patch
     assert "contextWindow: 131072" in patch
