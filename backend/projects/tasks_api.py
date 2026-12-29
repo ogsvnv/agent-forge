@@ -464,9 +464,11 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         task.executor = executor
         updates["position"] = position
         updates["executor"] = executor
-    elif "project_id" in payload and target_project is not None and not target_project.team_members.filter(
-        pk=task.executor_id
-    ).exists():
+    elif (
+        "project_id" in payload
+        and target_project is not None
+        and not target_project.team_members.filter(pk=task.executor_id).exists()
+    ):
         return JsonResponse(
             {"detail": "Текущий исполнитель не входит в команду выбранного проекта."},
             status=HTTPStatus.BAD_REQUEST,
