@@ -128,9 +128,6 @@ services:
         condition: service_healthy
     network_mode: host
     init: true
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777,size=256m
     cap_drop:
       - ALL
     security_opt:
