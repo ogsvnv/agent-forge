@@ -1,6 +1,7 @@
 import fcntl
 import json
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ import pytest
 from dsh_worker import tasks
 
 TIME_LIMIT_GRACE_SECONDS = 60
+OPENAI_COMPAT_MAX_TOKENS = 4096
 
 
 def test_execution_state_is_written_atomically_and_read_back(tmp_path):
@@ -100,6 +102,128 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
         "ssh_auth_sock": "/tmp/ssh-agent.sock",
     }
     assert tasks.os.environ["DSH_PERMISSION_MODE"] == "danger-full-access"
+
+
+def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
+    harness_options = {}
+    install_calls = []
+
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            harness_options.update(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, prompt, session_id):
+            return SimpleNamespace(finish_reason="completed", final_response="done")
+
+    def fake_subprocess_run(command, **kwargs):
+        install_calls.append((command, kwargs))
+        return SimpleNamespace(returncode=0)
+
+    dsh_home = tmp_path / "dsh-home"
+    monkeypatch.setenv("DSH_API_PROTOCOL", "openai-completions")
+    monkeypatch.setenv("DSH_OPENAI_COMPAT_PROVIDER", "my-gateway")
+    monkeypatch.setenv("DSH_PROVIDER_BASE_URL", "https://gateway.example/v1")
+    monkeypatch.setenv("OPENAI_COMPAT_API_KEY", "gateway-secret")
+    monkeypatch.setenv("DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens")
+    monkeypatch.setenv("DSH_MODEL_CONTEXT_WINDOW", "131072")
+    monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setattr(tasks.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(tasks, "DeepSeekHarness", FakeHarness)
+
+    result = tasks._run_dsh(
+        dsh_home=dsh_home,
+        workspace=tmp_path / "workspace",
+        session_id="workflow-step-1",
+        prompt="Create the project repository.",
+        resume=False,
+        model="gateway-model",
+        provider=None,
+        base_url=None,
+        max_tokens=OPENAI_COMPAT_MAX_TOKENS,
+        reasoning_effort=None,
+    )
+
+    assert result == "done"
+    assert harness_options["provider"] == "my-gateway"
+    assert harness_options["model"] == "gateway-model"
+    assert harness_options["max_tokens"] == OPENAI_COMPAT_MAX_TOKENS
+    assert "base_url" not in harness_options
+    assert "api_key" not in harness_options
+    assert len(install_calls) == 1
+    command, install_options = install_calls[0]
+    assert command == [
+        "dsh",
+        "plugin",
+        "--profile",
+        "sdk",
+        "add",
+        tasks.OPENAI_COMPAT_PLUGIN,
+    ]
+    assert install_options["env"]["DSH_HOME"] == str(dsh_home)
+
+    patch_path = Path(harness_options["patches"][0])
+    patch = patch_path.read_text(encoding="utf-8")
+    assert 'provider: "my-gateway"' in patch
+    assert 'api: "openai-completions"' in patch
+    assert 'baseURL: "https://gateway.example/v1"' in patch
+    assert 'apiKeyEnv: "OPENAI_COMPAT_API_KEY"' in patch
+    assert 'maxTokensField: "max_tokens"' in patch
+    assert "maxTokens: 4096" in patch
+    assert "contextWindow: 131072" in patch
+
+
+def test_openai_completions_installs_adapter_only_once(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        tasks.subprocess,
+        "run",
+        lambda *args, **kwargs: calls.append(args) or SimpleNamespace(returncode=0),
+    )
+
+    tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
+    tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
+
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected_error"),
+    [
+        ({"DSH_API_PROTOCOL": "unknown"}, "DSH_API_PROTOCOL"),
+        (
+            {"DSH_API_PROTOCOL": "openai-completions", "DSH_PROVIDER_BASE_URL": ""},
+            "DSH_PROVIDER_BASE_URL",
+        ),
+    ],
+)
+def test_invalid_dsh_api_protocol_configuration_fails(
+    tmp_path, monkeypatch, environment, expected_error
+):
+    monkeypatch.delenv("DSH_PROVIDER_BASE_URL", raising=False)
+    monkeypatch.delenv("DSH_API_PROTOCOL", raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(RuntimeError, match=expected_error):
+        tasks._run_dsh(
+            dsh_home=tmp_path / "dsh-home",
+            workspace=tmp_path / "workspace",
+            session_id="workflow-step-1",
+            prompt="Implement the task",
+            resume=False,
+            model=None,
+            provider=None,
+            base_url=None,
+            max_tokens=None,
+            reasoning_effort=None,
+        )
 
 
 def test_dsh_incomplete_response_is_not_reported_as_success(tmp_path, monkeypatch):

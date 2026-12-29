@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git gh openssh-client ca-certificates \
+    && apt-get install -y --no-install-recommends git gh openssh-client ca-certificates nodejs npm \
+    && npm install --global --no-audit --no-fund pnpm@9.15.9 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system dsh \
     && useradd --system --gid dsh --home-dir /home/dsh --create-home dsh \

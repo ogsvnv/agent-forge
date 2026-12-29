@@ -4,14 +4,17 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import uuid
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
@@ -74,6 +77,12 @@ if SOFT_TIME_LIMIT_SECONDS <= 0:
 HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
 SUPPORTED_DSH_PERMISSION_MODES = frozenset({"read-only", "workspace-write", "danger-full-access"})
 EXECUTION_STATUSES = frozenset({"running", "completed"})
+
+DSH_MESSAGES_PROTOCOL = "messages"
+DSH_OPENAI_COMPAT_PROTOCOL = "openai-completions"
+SUPPORTED_DSH_API_PROTOCOLS = frozenset({DSH_MESSAGES_PROTOCOL, DSH_OPENAI_COMPAT_PROTOCOL})
+OPENAI_COMPAT_PLUGIN = "@deepseek-ai/dsh-llm-pi-ai@0.3.0-rc.2"
+OPENAI_COMPAT_MAX_TOKENS_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
 
 
 def _get_dsh_max_tokens() -> int:
@@ -138,6 +147,182 @@ def _has_saved_dsh_data(dsh_home: Path) -> bool:
     return dsh_home.exists() and any(dsh_home.iterdir())
 
 
+def _ensure_openai_compat_plugin(dsh_home: Path, profile: str) -> None:
+    """Install the pinned pi-ai adapter into this isolated DSH profile once."""
+    marker = dsh_home / ".agent-forge-pi-ai-plugin"
+    marker_content = f"{profile}\n{OPENAI_COMPAT_PLUGIN}\n"
+    if marker.exists() and marker.read_text(encoding="utf-8") == marker_content:
+        return
+
+    environment = os.environ.copy()
+    environment["DSH_HOME"] = str(dsh_home)
+    try:
+        subprocess.run(
+            ["dsh", "plugin", "--profile", profile, "add", OPENAI_COMPAT_PLUGIN],
+            cwd=dsh_home,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "Unable to install the OpenAI-compatible DSH adapter; "
+            "check npm access and the dsh-worker Node.js/pnpm installation"
+        ) from exc
+
+    marker.write_text(marker_content, encoding="utf-8")
+
+
+def _optional_positive_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive integer") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be a positive integer")
+    return value
+
+
+def _yaml_quote(value: str) -> str:
+    """Quote a YAML string without relying on YAML-specific escaping rules."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _prepare_openai_compat_patch(
+    dsh_home: Path,
+    profile: str,
+    harness_options: dict[str, Any],
+    base_url: str | None,
+) -> Path:
+    """Build an invocation patch for an OpenAI Chat Completions provider."""
+    effective_base_url = base_url or os.getenv("DSH_PROVIDER_BASE_URL", "").strip()
+    parsed_url = urlsplit(effective_base_url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise RuntimeError(
+            "DSH_PROVIDER_BASE_URL must be an absolute http(s) URL for openai-completions"
+        )
+
+    provider_id = str(harness_options["provider"])
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", provider_id):
+        raise RuntimeError("OpenAI-compatible provider ID must use lowercase letters and hyphens")
+
+    api_key_env = "OPENAI_COMPAT_API_KEY" if os.getenv("OPENAI_COMPAT_API_KEY", "").strip() else ""
+
+    max_tokens_field = os.getenv("DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens").strip()
+    if max_tokens_field not in OPENAI_COMPAT_MAX_TOKENS_FIELDS:
+        supported = ", ".join(sorted(OPENAI_COMPAT_MAX_TOKENS_FIELDS))
+        raise RuntimeError(f"DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD must be one of: {supported}")
+
+    model_config: dict[str, Any] = {
+        "id": str(harness_options["model"]),
+        "maxTokens": int(harness_options["max_tokens"]),
+    }
+    context_window = _optional_positive_int("DSH_MODEL_CONTEXT_WINDOW")
+    if context_window is not None:
+        model_config["contextWindow"] = context_window
+
+    dsh_home.mkdir(parents=True, exist_ok=True)
+    _ensure_openai_compat_plugin(dsh_home, profile)
+    lines = [
+        "- insert:",
+        "    - id: agent-forge-openai-compatible-provider",
+        "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+        "      config:",
+        f"        provider: {_yaml_quote(provider_id)}",
+        "        displayName: 'OpenAI Compatible'",
+        f"        api: {_yaml_quote(DSH_OPENAI_COMPAT_PROTOCOL)}",
+        f"        baseURL: {_yaml_quote(effective_base_url)}",
+    ]
+    if api_key_env:
+        lines.append(f"        apiKeyEnv: {_yaml_quote(api_key_env)}")
+    lines.extend(
+        [
+            "        compat:",
+            f"          maxTokensField: {_yaml_quote(max_tokens_field)}",
+            "        models:",
+            f"          - id: {_yaml_quote(model_config['id'])}",
+            f"            maxTokens: {model_config['maxTokens']}",
+        ]
+    )
+    if context_window is not None:
+        lines.append(f"            contextWindow: {context_window}")
+
+    patch_path = dsh_home / ".agent-forge-openai-provider.patch.yml"
+    patch_content = "\n".join(lines) + "\n"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=dsh_home,
+        prefix=".openai-provider.",
+        delete=False,
+    ) as temporary_file:
+        temporary_file.write(patch_content)
+        temporary_file.flush()
+        os.fsync(temporary_file.fileno())
+        temporary_path = Path(temporary_file.name)
+    os.replace(temporary_path, patch_path)
+    return patch_path
+
+
+def _build_dsh_harness_options(  # noqa: PLR0913
+    *,
+    dsh_home: Path,
+    workspace: Path,
+    model: str | None,
+    provider: str | None,
+    base_url: str | None,
+    max_tokens: int | None,
+    reasoning_effort: str | None,
+) -> dict[str, Any]:
+    profile = os.getenv("DSH_PROFILE", "sdk")
+    api_protocol = os.getenv("DSH_API_PROTOCOL", DSH_MESSAGES_PROTOCOL).strip().lower()
+    if api_protocol not in SUPPORTED_DSH_API_PROTOCOLS:
+        supported = ", ".join(sorted(SUPPORTED_DSH_API_PROTOCOLS))
+        raise RuntimeError(f"DSH_API_PROTOCOL must be one of: {supported}")
+
+    effective_model = model or os.getenv("DSH_MODEL", "deepseek-v4-flash")
+    if max_tokens is None:
+        max_tokens = _get_dsh_max_tokens()
+    effective_provider = provider or (
+        os.getenv("DSH_OPENAI_COMPAT_PROVIDER", "openai-compatible")
+        if api_protocol == DSH_OPENAI_COMPAT_PROTOCOL
+        else os.getenv("DSH_PROVIDER", "deepseek-official")
+    )
+    harness_options: dict[str, Any] = {
+        "provider": effective_provider,
+        "model": effective_model,
+        "cwd": str(workspace),
+        "dsh_home": str(dsh_home),
+        "profile": profile,
+        "max_tokens": max_tokens,
+    }
+
+    if api_protocol == DSH_OPENAI_COMPAT_PROTOCOL:
+        patch_path = _prepare_openai_compat_patch(
+            dsh_home,
+            profile,
+            harness_options,
+            base_url,
+        )
+        harness_options["patches"] = (str(patch_path),)
+    else:
+        effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
+        api_key = os.getenv("DEEPSEEK_API_KEY")
+        if effective_base_url:
+            harness_options["base_url"] = effective_base_url
+        if api_key:
+            harness_options["api_key"] = api_key
+    if reasoning_effort:
+        harness_options["reasoning_effort"] = reasoning_effort
+
+    return harness_options
+
+
 def _run_dsh(  # noqa: PLR0913
     *,
     dsh_home: Path,
@@ -151,25 +336,15 @@ def _run_dsh(  # noqa: PLR0913
     max_tokens: int | None,
     reasoning_effort: str | None,
 ) -> str:
-    harness_options: dict[str, Any] = {
-        "provider": provider or os.getenv("DSH_PROVIDER", "deepseek-official"),
-        "model": model or os.getenv("DSH_MODEL", "deepseek-v4-flash"),
-        "cwd": str(workspace),
-        "dsh_home": str(dsh_home),
-        "profile": os.getenv("DSH_PROFILE", "sdk"),
-    }
-    effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-    if effective_base_url:
-        harness_options["base_url"] = effective_base_url
-    if api_key:
-        harness_options["api_key"] = api_key
-    if max_tokens is None:
-        max_tokens = _get_dsh_max_tokens()
-    harness_options["max_tokens"] = max_tokens
-    if reasoning_effort:
-        harness_options["reasoning_effort"] = reasoning_effort
-
+    harness_options = _build_dsh_harness_options(
+        dsh_home=dsh_home,
+        workspace=workspace,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+    )
     permission_mode = _get_dsh_permission_mode()
     with DeepSeekHarness(**harness_options) as harness:
         if resume:

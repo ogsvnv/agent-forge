@@ -68,6 +68,31 @@ curl http://127.0.0.1:8850/api/v1/health/
 
 Health endpoint не требует авторизации, чтобы Docker мог выполнять проверку готовности. Данные офиса и проектов требуют активной пользовательской сессии.
 
+## Подключение OpenAI Chat Completions
+
+По умолчанию DSH использует встроенный провайдер `deepseek-official` и протокол Messages API. Чтобы использовать шлюз или локальный сервер с OpenAI-совместимым Chat Completions API, укажите в `.env`:
+
+```dotenv
+DSH_API_PROTOCOL=openai-completions
+DSH_OPENAI_COMPAT_PROVIDER=openai-compatible
+DSH_PROVIDER_BASE_URL=https://gateway.example/v1
+DSH_MODEL=exact-model-id
+OPENAI_COMPAT_API_KEY=your-key
+DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD=max_tokens
+DSH_MAX_TOKENS=32768
+DSH_MODEL_CONTEXT_WINDOW=131072
+```
+
+`DSH_PROVIDER_BASE_URL` должен указывать на корень API, например `https://gateway.example/v1`, без `/chat/completions`. Точный идентификатор модели задаётся в `DSH_MODEL`. Для сервера без авторизации оставьте `OPENAI_COMPAT_API_KEY` пустым. Если шлюз ожидает поле `max_completion_tokens`, замените значение `DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD`.
+
+При первом запуске OpenAI-совместимого режима в конкретной DSH-сессии Worker устанавливает закреплённый адаптер `@deepseek-ai/dsh-llm-pi-ai@0.3.0-rc.2`. Поэтому DSH Worker image содержит Node.js и pnpm, а контейнеру нужен доступ к npm registry. Сообщения и настройки встроенного `deepseek-official` не меняются; для возврата переключите `DSH_API_PROTOCOL=messages`.
+
+После изменения настроек пересоздайте Worker:
+
+```bash
+docker compose up -d --build --force-recreate dsh-worker
+```
+
 ## Подключение с рабочей станции
 
 При стандартной привязке к localhost используйте SSH-туннель:
