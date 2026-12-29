@@ -72,18 +72,27 @@ def _serialize_workflow_task(task: WorkflowTask) -> dict:
     }
 
 
-def _resolve_agent(payload: dict) -> tuple[AgentProfile | None, JsonResponse | None]:
+def _resolve_agent(
+    payload: dict, project: Project
+) -> tuple[AgentProfile | None, JsonResponse | None]:
     agent_id = payload.get("agent_id")
     if agent_id is None or not isinstance(agent_id, str) or not agent_id.strip():
         return None, JsonResponse(
             {"detail": "Укажите сотрудника (agent_id)."},
             status=HTTPStatus.BAD_REQUEST,
         )
-    agent = AgentProfile.objects.filter(slug=agent_id.strip()).first()
+    agent = AgentProfile.objects.filter(
+        slug=agent_id.strip(), is_hired=True, is_active=True
+    ).first()
     if agent is None:
         return None, JsonResponse(
-            {"detail": "Сотрудник не найден."},
+            {"detail": "Сотрудник не найден, не нанят или отключён."},
             status=HTTPStatus.NOT_FOUND,
+        )
+    if not project.team_members.filter(pk=agent.pk).exists():
+        return None, JsonResponse(
+            {"detail": "Сотрудник не входит в команду этого проекта."},
+            status=HTTPStatus.BAD_REQUEST,
         )
     return agent, None
 
@@ -183,7 +192,7 @@ def workflow_task_list(request, project_id):  # noqa: PLR0911
         base_branch, error = _validate_base_branch(payload.get("base_branch", "main"))
         if error is not None:
             return error
-        agent, error = _resolve_agent(payload)
+        agent, error = _resolve_agent(payload, project)
         if error is not None:
             return error
         dependencies, error = _resolve_dependencies(project, payload.get("dependencies"))
