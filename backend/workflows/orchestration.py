@@ -354,20 +354,27 @@ def create_task_workflow(task: ProjectTask) -> WorkflowStep:
     return step
 
 
-def _available_agent_for_position(spec):
-    """Find an available hired employee assigned to a pipeline position."""
+def _available_agent_for_position(spec, project: Project | None = None):
+    """Find an available hired employee on the project team for a pipeline position."""
     position = (
         AgentPosition.objects.select_for_update().filter(workflow_key=spec.agent_slug).first()
     )
     if position is None:
         return None, f"Должность для этапа «{spec.title}» отсутствует в справочнике."
 
-    candidates = list(
-        AgentProfile.objects.select_for_update()
-        .filter(position=position, is_hired=True, is_active=True)
-        .order_by("sort_order", "name")
+    candidates_query = AgentProfile.objects.select_for_update().filter(
+        position=position,
+        is_hired=True,
+        is_active=True,
     )
+    if project is not None:
+        candidates_query = candidates_query.filter(projects=project)
+    candidates = list(candidates_query.order_by("sort_order", "name"))
     if not candidates:
+        if project is not None:
+            return None, (
+                f"В команду проекта не добавлен сотрудник на должность «{position.name}»."
+            )
         return None, f"Не нанят сотрудник на должность «{position.name}»."
 
     for candidate in candidates:
@@ -424,7 +431,7 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
             if run.status == WorkflowRun.Status.WAITING and not steps:
                 run.status = WorkflowRun.Status.QUEUED
                 run.save(update_fields=("status", "updated_at"))
-            agent, block_message = _available_agent_for_position(spec)
+            agent, block_message = _available_agent_for_position(spec, project)
             if agent is None:
                 if block_message:
                     run.status = WorkflowRun.Status.WAITING
@@ -504,30 +511,36 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
-            project, task = step.run.project, step.task
+            task = step.task
+            project = step.run.project or (task.project if task is not None else None)
             if project is None and task is None:
                 return False
             workspace_project = project or (task.project if task is not None else None)
             if not _has_dsh_capacity(step_id):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
-            if task is not None and (not agent.is_hired or not agent.is_active):
+            is_project_team_member = (
+                project is None or project.team_members.filter(pk=agent.pk).exists()
+            )
+            if task is not None and (
+                not agent.is_hired or not agent.is_active or not is_project_team_member
+            ):
                 record_workflow_event(
                     step_id=step.pk,
                     source=WorkflowEvent.Source.SYSTEM,
                     event_type="step.failed",
                     message=(
                         f"{agent.name} больше не может выполнять задачи: "
-                        "сотрудник не нанят или отключён."
+                        "сотрудник не нанят, отключён или не входит в команду проекта."
                     ),
                     external_id=f"task-executor-unavailable:{step.pk}",
                 )
                 return False
-            if not agent.is_hired or not agent.is_active:
+            if not agent.is_hired or not agent.is_active or not is_project_team_member:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
                 if spec is None:
                     return False
-                replacement, block_message = _available_agent_for_position(spec)
+                replacement, block_message = _available_agent_for_position(spec, project)
                 if replacement is None:
                     if block_message:
                         WorkflowRun.objects.filter(pk=step.run_id).update(
@@ -874,14 +887,21 @@ def _dispatch_workflow_task(task_id: str) -> bool:  # noqa: PLR0911, PLR0912
             if not _has_dsh_capacity(str(task.pk)):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=task.agent_id)
-            if not agent.is_hired or not agent.is_active:
+            if (
+                not agent.is_hired
+                or not agent.is_active
+                or (
+                    task.project_id is not None
+                    and not task.project.team_members.filter(pk=agent.pk).exists()
+                )
+            ):
                 record_workflow_task_event(
                     task_id=task.pk,
                     source=WorkflowEvent.Source.SYSTEM,
                     event_type="task.failed",
                     message=(
                         f"{agent.name} больше не может выполнять задачи: "
-                        "сотрудник не нанят или отключён."
+                        "сотрудник не нанят, отключён или не входит в команду проекта."
                     ),
                     external_id=f"task-executor-unavailable:{task.pk}",
                 )

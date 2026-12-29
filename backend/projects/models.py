@@ -26,6 +26,12 @@ class Project(models.Model):
     # serializes them, only the private worker API hands them to the dsh-worker.
     github_ssh_private_key = models.TextField(blank=True)
     github_token = models.CharField(max_length=255, blank=True)
+    team_members = models.ManyToManyField(
+        "agents.AgentProfile",
+        blank=True,
+        related_name="projects",
+        verbose_name="Сотрудники проекта",
+    )
     status = models.CharField(
         max_length=16,
         choices=Status.choices,

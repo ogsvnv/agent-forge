@@ -1,10 +1,12 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { onMount } from "svelte";
 
   type CreateProjectResponse = {
     project?: { id: string };
     detail?: string;
   };
+  type AgentOption = { id: string; name: string; role: string; is_hired: boolean };
 
   let name = $state("");
   let description = $state("");
@@ -12,8 +14,40 @@
   let defaultBranch = $state("main");
   let sshPrivateKey = $state("");
   let githubToken = $state("");
+  let agents = $state<AgentOption[]>([]);
+  let selectedTeamMemberIds = $state<string[]>([]);
+  let isLoadingAgents = $state(true);
+  let agentsLoadError = $state("");
   let error = $state("");
   let isSubmitting = $state(false);
+
+  const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
+
+  async function loadAgents(): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/agents/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        throw new Error("Не удалось загрузить сотрудников (" + response.status + ").");
+      }
+      const payload = (await response.json()) as { agents?: AgentOption[] };
+      agents = payload.agents ?? [];
+      selectedTeamMemberIds = agents.filter((agent) => agent.is_hired).map((agent) => agent.id);
+      agentsLoadError = "";
+    } catch (caught) {
+      agentsLoadError = caught instanceof Error ? caught.message : "Ошибка загрузки сотрудников.";
+    } finally {
+      isLoadingAgents = false;
+    }
+  }
+
+  function toggleAllTeamMembers(): void {
+    selectedTeamMemberIds = selectedTeamMemberIds.length === hiredAgents.length
+      ? []
+      : hiredAgents.map((agent) => agent.id);
+  }
 
   function csrfToken(): string {
     const value = document.cookie
@@ -48,7 +82,8 @@
           repository_url: repositoryUrl,
           default_branch: defaultBranch,
           github_ssh_private_key: sshPrivateKey,
-          github_token: githubToken
+          github_token: githubToken,
+          team_member_ids: selectedTeamMemberIds
         })
       });
       const payload = (await response.json().catch(() => null)) as CreateProjectResponse | null;
@@ -70,6 +105,9 @@
       isSubmitting = false;
     }
   }
+  onMount(() => {
+    void loadAgents();
+  });
 </script>
 
 <svelte:head>
@@ -160,17 +198,51 @@
       <small>Для gh CLI и создания PR. Хранится только для этого проекта.</small>
     </label>
 
+    <fieldset class="team-selection field-wide">
+      <legend>Команда проекта</legend>
+      <p>Выберите сотрудников, которые будут работать над этим проектом. Одного сотрудника можно включать в команды разных проектов.</p>
+      {#if isLoadingAgents}
+        <small>Загружаем сотрудников…</small>
+      {:else if agentsLoadError}
+        <small class="team-error">{agentsLoadError}</small>
+      {:else if hiredAgents.length === 0}
+        <small>Нанятых сотрудников пока нет. Их можно добавить в разделе «Сотрудники».</small>
+      {:else}
+        <button type="button" class="team-toggle" onclick={toggleAllTeamMembers}>
+          {selectedTeamMemberIds.length === hiredAgents.length ? "Снять выделение" : "Выбрать всех"}
+        </button>
+        <div class="team-grid">
+          {#each hiredAgents as agent (agent.id)}
+            <label class="team-option">
+              <input
+                type="checkbox"
+                checked={selectedTeamMemberIds.includes(agent.id)}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  selectedTeamMemberIds = checked
+                    ? [...selectedTeamMemberIds, agent.id]
+                    : selectedTeamMemberIds.filter((id) => id !== agent.id);
+                }}
+              />
+              <span><strong>{agent.name}</strong><small>{agent.role}</small></span>
+            </label>
+          {/each}
+        </div>
+        <small>Выбрано: {selectedTeamMemberIds.length} из {hiredAgents.length}</small>
+      {/if}
+    </fieldset>
+
     <div class="workflow-note field-wide">
       <span class="note-icon">✓</span>
       <div>
-        <strong>Project Manager автоматически начнёт работу</strong>
-        <p>После создания запустится последовательная работа Project Manager, Architect, Developer, Reviewer, QA Engineer и Release Manager.</p>
+        <strong>Проект будет передан в workflow</strong>
+        <p>Для запуска этапов в команду нужно включить сотрудников с соответствующими должностями. Если нужной должности нет, workflow будет ожидать назначения сотрудника.</p>
       </div>
     </div>
 
     <div class="form-actions field-wide">
       <a class="cancel-link" href="/projects">Отмена</a>
-      <button class="primary-link" type="submit" disabled={isSubmitting}>
+      <button class="primary-link" type="submit" disabled={isSubmitting || isLoadingAgents || Boolean(agentsLoadError)}>
         {isSubmitting ? "Создаём…" : "Создать проект →"}
       </button>
     </div>
@@ -203,6 +275,18 @@
   input:focus, textarea:focus { border-color: #83a88a; box-shadow: 0 0 0 3px #83a88a20; }
   label small { color: #9aa59d; font-size: 9px; font-weight: 400; }
   .field-wide { grid-column: 1 / -1; }
+  .team-selection { min-width: 0; border: 1px solid #e0e7df; border-radius: 9px; padding: 14px; }
+  .team-selection legend { padding: 0 6px; color: #68786d; font-size: 11px; font-weight: 700; }
+  .team-selection > p { margin: 0 0 12px; color: #97a198; font-size: 10px; line-height: 1.5; }
+  .team-selection > small { color: #97a198; font-size: 9px; }
+  .team-selection .team-error { color: #a45e55; }
+  .team-toggle { margin-bottom: 10px; padding: 5px 8px; border: 1px solid #dfe7df; border-radius: 6px; color: #54705d; background: #fff; cursor: pointer; font-size: 9px; }
+  .team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px; }
+  .team-option { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px; border: 1px solid #edf1ec; border-radius: 7px; background: #fbfcfa; }
+  .team-option input { width: auto; min-height: auto; flex: 0 0 auto; accent-color: #477456; }
+  .team-option span { display: grid; min-width: 0; gap: 3px; }
+  .team-option strong { overflow: hidden; color: #44564a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+  .team-option small { overflow: hidden; color: #9aa49c; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
   .workflow-note { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid #e1ecdf; border-radius: 9px; background: #f6faf4; }
   .note-icon { display: grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; border-radius: 50%; color: #477456; background: #e4f0e1; font-size: 13px; font-weight: 700; }
   .workflow-note strong { color: #49644f; font-size: 11px; }
@@ -216,6 +300,7 @@
     .form-panel { padding: 18px; }
     .project-form { grid-template-columns: 1fr; }
     .field-wide { grid-column: auto; }
+    .team-grid { grid-template-columns: 1fr; }
     .form-actions { justify-content: space-between; }
   }
 </style>

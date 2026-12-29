@@ -69,6 +69,7 @@ class ProjectTaskApiTests(TestCase):
 
     def test_create_task_assigns_employee_from_selected_position(self):
         project = Project.objects.create(name="Тестовый проект")
+        project.team_members.add(self.executor)
 
         response = self._create_task(project_id=str(project.pk))
 
@@ -89,6 +90,7 @@ class ProjectTaskApiTests(TestCase):
             repository_url="https://github.com/ogsvnv/agent-forge",
             default_branch="develop",
         )
+        project.team_members.add(self.executor)
 
         with (
             patch("workflows.tasks.dispatch_project_workflows.delay") as schedule,
@@ -279,6 +281,7 @@ class ProjectTaskApiTests(TestCase):
     @override_settings(DSH_SLOT=2)
     def test_dispatcher_allows_parallel_tasks_for_the_same_project(self):
         project = Project.objects.create(name="Общий проект")
+        project.team_members.set([self.executor, self.other_executor])
         first = self._create_task(project_id=str(project.pk))
         second = self._create_task(
             project_id=str(project.pk),
@@ -306,6 +309,7 @@ class ProjectTaskApiTests(TestCase):
 
     def test_regular_task_persists_repository_metadata_to_its_project(self):
         project = Project.objects.create(name="Проект без репозитория")
+        project.team_members.add(self.executor)
         response = self._create_task(project_id=str(project.pk))
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         step = ProjectTask.objects.get().workflow_step
@@ -338,6 +342,7 @@ class ProjectTaskApiTests(TestCase):
             repository_url="https://github.com/ogsvnv/original-project",
             default_branch="develop",
         )
+        project.team_members.add(self.executor)
         response = self._create_task(project_id=str(project.pk))
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         step = ProjectTask.objects.get().workflow_step
@@ -363,6 +368,14 @@ class ProjectTaskApiTests(TestCase):
         )
         self.assertEqual(project.default_branch, "develop")
 
+    def test_create_task_rejects_employee_outside_project_team(self):
+        project = Project.objects.create(name="Ограниченная команда")
+
+        response = self._create_task(project_id=str(project.pk))
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(ProjectTask.objects.exists())
+
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)
 
@@ -386,6 +399,73 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(len(positions), 2)
         self.assertEqual(positions[0]["id"], self.other_position.pk)
         self.assertEqual(positions[1]["employees"][0]["id"], self.executor.slug)
+
+    def test_task_options_filter_employees_by_project_team(self):
+        project = Project.objects.create(name="Проект исполнителей")
+        project.team_members.add(self.executor)
+
+        response = self.client.get(
+            reverse("project-task-options"),
+            {"project_id": str(project.pk)},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        positions = response.json()["positions"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["id"], self.position.pk)
+        self.assertEqual(
+            [employee["id"] for employee in positions[0]["employees"]],
+            [self.executor.slug],
+        )
+
+    def test_existing_task_can_be_edited_after_executor_leaves_project_team(self):
+        project = Project.objects.create(name="Проект с прежним исполнителем")
+        project.team_members.add(self.executor)
+        task = ProjectTask.objects.create(
+            project=project,
+            position=self.position,
+            executor=self.executor,
+            title="Существующая задача",
+        )
+        project.team_members.clear()
+
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"title": "Обновлённое название"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        task.refresh_from_db()
+        self.assertEqual(task.title, "Обновлённое название")
+
+    def test_task_cannot_be_moved_to_project_without_its_executor(self):
+        task = ProjectTask.objects.create(
+            position=self.position,
+            executor=self.executor,
+            title="Переносимая задача",
+        )
+        project = Project.objects.create(name="Чужой проект")
+
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"project_id": str(project.pk)},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        task.refresh_from_db()
+        self.assertIsNone(task.project_id)
+
+        project.team_members.add(self.executor)
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"project_id": str(project.pk)},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        task.refresh_from_db()
+        self.assertEqual(task.project_id, project.pk)
 
     def test_task_list_returns_project_and_executor(self):
         project = Project.objects.create(name="Проект списка")
