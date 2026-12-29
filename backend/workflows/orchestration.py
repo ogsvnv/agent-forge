@@ -148,7 +148,8 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             "",
             "РАБОТА С GITHUB И GIT:",
             (
-                "6. Используй постоянную рабочую директорию проекта. Сначала проверь "
+                "6. На этапе intake ты Project Manager. Используй постоянную рабочую "
+                "директорию проекта. Сначала проверь "
                 "git rev-parse --show-toplevel, git status --short --branch и git remote -v. "
                 "Если в каталоге уже есть .git, используй эту рабочую копию и не клонируй "
                 "репозиторий повторно. Проверь, что origin соответствует URL репозитория, "
@@ -509,8 +510,8 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
-def _has_dsh_capacity(step_id: str) -> bool:
-    """Serialize and check DSH slot capacity inside the caller's transaction."""
+def _has_dsh_capacity(step_id: str, project_id: str | None = None) -> bool:
+    """Serialize and check global DSH capacity and project workspace ownership."""
     WorkflowDispatchLock.objects.select_for_update().get(pk=1)
     active_sessions = (
         WorkflowStep.objects.filter(
@@ -526,6 +527,8 @@ def _has_dsh_capacity(step_id: str) -> bool:
             settings.DSH_SLOT,
             step_id,
         )
+        return False
+    if project_id and not _has_project_workspace_capacity(step_id, project_id):
         return False
     return True
 
@@ -560,16 +563,14 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
-            if not _has_dsh_capacity(step_id):
-                return False
-
             project = step.run.project
             task = step.task
             if project is None and task is None:
                 return False
             workspace_project = project or (task.project if task is not None else None)
-            if workspace_project and not _has_project_workspace_capacity(
-                str(step.pk), str(workspace_project.pk)
+            if not _has_dsh_capacity(
+                step_id,
+                str(workspace_project.pk) if workspace_project else None,
             ):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
