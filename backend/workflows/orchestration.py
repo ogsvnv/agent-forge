@@ -148,7 +148,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             "",
             "РАБОТА С GITHUB И GIT:",
             (
-                "6. На этапе intake ты Project Manager. Используй постоянную рабочую "
+                "6. На этапе intake. Ты Project Manager. Используй постоянную рабочую "
                 "директорию проекта. Сначала проверь "
                 "git rev-parse --show-toplevel, git status --short --branch и git remote -v. "
                 "Если в каталоге уже есть .git, используй эту рабочую копию и не клонируй "
