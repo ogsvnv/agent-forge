@@ -8,8 +8,19 @@
     description: string;
     repository_url: string;
     default_branch: string;
+    status: string;
     status_label: string;
+    has_github_ssh_key: boolean;
+    has_github_token: boolean;
   };
+
+  const STATUS_OPTIONS = [
+    { value: "planned", label: "Запланирован" },
+    { value: "active", label: "В работе" },
+    { value: "on_hold", label: "Приостановлен" },
+    { value: "completed", label: "Завершён" },
+    { value: "cancelled", label: "Отменён" }
+  ];
 
   type WorkflowTask = {
     id: string;
@@ -42,6 +53,16 @@
   let newDependencyIds = $state<string[]>([]);
   let createError = $state("");
   let isCreating = $state(false);
+  let editName = $state("");
+  let editDescription = $state("");
+  let editRepositoryUrl = $state("");
+  let editDefaultBranch = $state("main");
+  let editStatus = $state("planned");
+  let editSshPrivateKey = $state("");
+  let editGithubToken = $state("");
+  let editError = $state("");
+  let editSaved = $state(false);
+  let isSaving = $state(false);
 
   const projectId = $derived(page.params.projectId ?? "");
   const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
@@ -58,6 +79,11 @@
       const payload = (await response.json()) as { project: Project };
       project = payload.project;
       newBaseBranch = payload.project.default_branch || "main";
+      editName = payload.project.name;
+      editDescription = payload.project.description;
+      editRepositoryUrl = payload.project.repository_url;
+      editDefaultBranch = payload.project.default_branch || "main";
+      editStatus = payload.project.status;
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки проекта.";
@@ -132,6 +158,67 @@
     }
   }
 
+  function csrfToken(): string {
+    const value = document.cookie
+      .split("; ")
+      .find((item) => item.startsWith("csrftoken="))
+      ?.split("=")[1];
+    return value ? decodeURIComponent(value) : "";
+  }
+
+  async function saveProject(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    editError = "";
+    editSaved = false;
+    isSaving = true;
+    try {
+      const token = csrfToken();
+      if (!token) {
+        throw new Error("Не найден CSRF-токен. Обновите страницу и повторите попытку.");
+      }
+      const body: Record<string, string> = {
+        name: editName.trim(),
+        description: editDescription,
+        repository_url: editRepositoryUrl.trim(),
+        default_branch: editDefaultBranch.trim() || "main",
+        status: editStatus
+      };
+      if (editSshPrivateKey.trim()) {
+        body.github_ssh_private_key = editSshPrivateKey;
+      }
+      if (editGithubToken.trim()) {
+        body.github_token = editGithubToken.trim();
+      }
+      const response = await fetch("/api/v1/projects/" + projectId + "/", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": token
+        },
+        body: JSON.stringify(body)
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        project?: Project;
+        detail?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(payload?.detail || "Не удалось сохранить проект (" + response.status + ").");
+      }
+      if (payload?.project) {
+        project = payload.project;
+      }
+      editSshPrivateKey = "";
+      editGithubToken = "";
+      editSaved = true;
+    } catch (error) {
+      editError = error instanceof Error ? error.message : "Ошибка сохранения проекта.";
+    } finally {
+      isSaving = false;
+    }
+  }
+
   onMount(() => {
     void loadProject(projectId);
     void loadWorkflowTasks(projectId);
@@ -186,6 +273,75 @@
         <strong class="branch">{project.default_branch}</strong>
       </div>
     </div>
+  </section>
+
+  <section class="panel edit-panel">
+    <div class="tasks-heading">
+      <h2>Редактировать проект</h2>
+      <p>Учётные данные GitHub хранятся только для этого проекта и не отображаются после сохранения.</p>
+    </div>
+    <form class="edit-form" onsubmit={saveProject}>
+      <div class="form-row">
+        <label>
+          Название
+          <input bind:value={editName} maxlength="160" required />
+        </label>
+        <label>
+          Статус
+          <select bind:value={editStatus}>
+            {#each STATUS_OPTIONS as option (option.value)}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+        <label>
+          Основная ветка
+          <input bind:value={editDefaultBranch} maxlength="255" />
+        </label>
+      </div>
+      <label class="form-wide">
+        Описание
+        <textarea bind:value={editDescription} rows="3"></textarea>
+      </label>
+      <label class="form-wide">
+        GitHub Repository
+        <input bind:value={editRepositoryUrl} maxlength="500" />
+      </label>
+      <label class="form-wide">
+        SSH-ключ для GitHub (приватный){" "}
+        {#if project.has_github_ssh_key}
+          <span class="credential-state">— задан</span>
+        {/if}
+        <textarea
+          bind:value={editSshPrivateKey}
+          rows="4"
+          autocomplete="off"
+          placeholder="Оставьте пустым, чтобы не менять"
+        ></textarea>
+      </label>
+      <label class="form-wide">
+        GitHub-токен{" "}
+        {#if project.has_github_token}
+          <span class="credential-state">— задан</span>
+        {/if}
+        <input
+          bind:value={editGithubToken}
+          type="password"
+          maxlength="255"
+          autocomplete="off"
+          placeholder="Оставьте пустым, чтобы не менять"
+        />
+      </label>
+      {#if editError}
+        <p class="form-error">{editError}</p>
+      {/if}
+      {#if editSaved}
+        <p class="form-success">Изменения сохранены.</p>
+      {/if}
+      <button type="submit" disabled={isSaving}>
+        {isSaving ? "Сохраняем…" : "Сохранить изменения"}
+      </button>
+    </form>
   </section>
 
   <section class="panel tasks-panel">
@@ -307,6 +463,14 @@
   .form-error { margin: 0; color: #a45e55; font-size: 12px; }
   .task-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
   .task-form button:disabled { opacity: 0.6; }
+  .edit-panel { margin-top: 20px; padding: 20px; }
+  .edit-form { display: grid; gap: 12px; margin-top: 16px; }
+  .edit-form label { display: grid; gap: 6px; color: #87948a; font-size: 11px; font-weight: 650; }
+  .edit-form input, .edit-form select, .edit-form textarea { border: 1px solid #ccd6cc; border-radius: 8px; padding: 8px 10px; font: inherit; }
+  .edit-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
+  .edit-form button:disabled { opacity: 0.6; }
+  .credential-state { color: #477456; font-weight: 600; }
+  .form-success { margin: 0; color: #477456; font-size: 12px; }
   @media (max-width: 700px) {
     .form-row { grid-template-columns: 1fr; }
   }

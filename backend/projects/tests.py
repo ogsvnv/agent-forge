@@ -152,6 +152,105 @@ class ProjectApiTests(TestCase):
     def test_project_manager_profile_is_seeded(self):
         self.assertTrue(AgentProfile.objects.filter(slug="project-manager").exists())
 
+    def test_project_creation_stores_credentials_without_serializing_them(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "Agent Forge",
+                "repository_url": "https://github.com/ogsvnv/agent-forge",
+                "github_ssh_private_key": (
+                    "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
+                ),
+                "github_token": "ghp_test_token",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        payload = response.json()["project"]
+        self.assertNotIn("github_ssh_private_key", payload)
+        self.assertNotIn("github_token", payload)
+        self.assertTrue(payload["has_github_ssh_key"])
+        self.assertTrue(payload["has_github_token"])
+        project = Project.objects.get(pk=payload["id"])
+        self.assertIn("BEGIN OPENSSH PRIVATE KEY", project.github_ssh_private_key)
+        self.assertEqual(project.github_token, "ghp_test_token")
+        self.assertTrue(project.has_github_credentials)
+
+    def test_project_creation_rejects_oversized_ssh_key(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge", "github_ssh_private_key": "x" * 8193},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
+    def test_project_patch_updates_fields_and_credentials(self):
+        project = Project.objects.create(
+            name="Agent Forge",
+            github_ssh_private_key="old-key",
+            github_token="old-token",
+        )
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={
+                "name": "Agent Forge 2",
+                "status": "active",
+                "github_token": "new-token",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()["project"]
+        self.assertEqual(payload["name"], "Agent Forge 2")
+        self.assertEqual(payload["status"], "active")
+        project.refresh_from_db()
+        self.assertEqual(project.github_token, "new-token")
+        self.assertEqual(project.github_ssh_private_key, "old-key")
+
+    def test_project_patch_empty_credential_clears_it(self):
+        project = Project.objects.create(github_token="old-token")
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"github_token": ""},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertFalse(response.json()["project"]["has_github_token"])
+        project.refresh_from_db()
+        self.assertEqual(project.github_token, "")
+
+    def test_project_patch_rejects_invalid_status(self):
+        project = Project.objects.create(name="Agent Forge")
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"status": "unknown"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        project.refresh_from_db()
+        self.assertEqual(project.status, Project.Status.PLANNED)
+
+    def test_project_patch_requires_login(self):
+        project = Project.objects.create(name="Agent Forge")
+        self.client.logout()
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"name": "Renamed"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
 
 class ProjectApiAuthenticationTests(TestCase):
     """Ensure project data is not exposed to anonymous browser sessions."""

@@ -97,6 +97,20 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
     return fallback
 
 
+def _github_access_lines() -> list[str]:
+    """How the agent reaches GitHub: the project's credentials are preconfigured."""
+    return [
+        "",
+        "ДОСТУП К GITHUB (учётные данные проекта уже настроены в окружении):",
+        "- SSH-ключ проекта доступен через GIT_SSH_COMMAND: клонируй и пушь по "
+        "адресу git@github.com:<owner>/<repo>.git. Не ищи файлы ключей и не "
+        "выводи их содержимое.",
+        "- CLI gh установлен, GITHUB_TOKEN задан: создавай PR командой "
+        "`gh pr create`, проверяй статус `gh pr view`.",
+        "- Не раскрывай токены и ключи в чате, коммитах и отчётах.",
+    ]
+
+
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -121,6 +135,8 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
         f"Задача: {spec.title}.",
         f"Цель этапа: {spec.objective}",
     ]
+    if project.repository_url and project.has_github_credentials:
+        lines.extend(_github_access_lines())
     if agent.instructions.strip():
         lines.extend(
             [
@@ -238,6 +254,8 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
                     f"Ветка-основа: {base_branch}",
                 ]
             )
+            if project.has_github_credentials:
+                lines.extend(_github_access_lines())
         else:
             lines.append("GitHub repository: не указан.")
     else:
@@ -719,6 +737,8 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
                     f"Ветка-основа: {task.base_branch}",
                 ]
             )
+            if project.has_github_credentials:
+                lines.extend(_github_access_lines())
         else:
             lines.append("GitHub repository: не указан.")
     else:

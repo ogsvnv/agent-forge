@@ -674,3 +674,26 @@ class WorkflowTaskDispatchTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status, WorkflowTask.Status.FAILED)
         self.assertTrue(WorkflowEvent.objects.filter(task=task).exists())
+
+    def test_task_prompt_describes_github_access_when_credentials_stored(self):
+        self.project.repository_url = "https://github.com/ogsvnv/agent-forge"
+        self.project.github_token = "ghp_test_token"
+        self.project.save(update_fields=("repository_url", "github_token"))
+
+        task = create_workflow_task(project=self.project, agent=self.agent, title="Use GitHub")
+        self._dispatch()
+        task.refresh_from_db()
+
+        self.assertIn("ДОСТУП К GITHUB", task.prompt)
+        self.assertIn("GIT_SSH_COMMAND", task.prompt)
+        self.assertNotIn("ghp_test_token", task.prompt)
+
+    def test_task_prompt_omits_github_access_without_credentials(self):
+        self.project.repository_url = "https://github.com/ogsvnv/agent-forge"
+        self.project.save(update_fields=("repository_url",))
+
+        task = create_workflow_task(project=self.project, agent=self.agent, title="No creds")
+        self._dispatch()
+        task.refresh_from_db()
+
+        self.assertNotIn("ДОСТУП К GITHUB", task.prompt)

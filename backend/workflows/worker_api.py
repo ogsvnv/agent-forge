@@ -13,6 +13,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
+from projects.models import Project
 
 from workflows.events import (
     WorkerLeaseLost,
@@ -416,5 +417,28 @@ def worker_cleanup_complete(request):
             "schema_version": "1.0",
             "updated": updated,
             "updated_tasks": updated_tasks,
+        }
+    )
+
+
+@csrf_exempt
+@require_POST
+@dsh_worker_required
+def worker_project_credentials(request, project_id):
+    """Hand the project's GitHub credentials to the worker for one execution."""
+    payload, error = _read_json(request)
+    if error:
+        return error
+
+    try:
+        project = Project.objects.get(pk=project_id)
+    except Project.DoesNotExist:
+        return JsonResponse({"detail": "Проект не найден."}, status=404)
+
+    return JsonResponse(
+        {
+            "schema_version": "1.0",
+            "github_ssh_private_key": project.github_ssh_private_key,
+            "github_token": project.github_token,
         }
     )

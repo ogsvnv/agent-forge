@@ -119,6 +119,18 @@ class WorkerApiClient:
             {"schema_version": "1.0", "worker_id": worker_id},
         )
 
+    def github_credentials(self, project_id: str) -> dict:
+        """Fetch the project's GitHub credentials for one execution."""
+        response = self._post(
+            f"projects/{project_id}/github-credentials/",
+            {"schema_version": "1.0"},
+        )
+        private_key = response.get("github_ssh_private_key", "")
+        token = response.get("github_token", "")
+        if not isinstance(private_key, str) or not isinstance(token, str):
+            raise WorkerApiError("Worker API вернул некорректные учётные данные GitHub.")
+        return {"github_ssh_private_key": private_key, "github_token": token}
+
     def cleanup_candidates(self) -> tuple[list[str], list[str]]:
         """Fetch step and task IDs explicitly approved for cleanup by Django."""
         response = self._post("cleanup/candidates/", {"schema_version": "1.0"})

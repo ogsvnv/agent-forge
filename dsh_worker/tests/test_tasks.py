@@ -104,6 +104,61 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
     assert tasks.os.environ["DSH_PERMISSION_MODE"] == "danger-full-access"
 
 
+def test_github_credentials_scopes_key_file_and_token_to_execution(monkeypatch):
+    execution_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setenv("GITHUB_TOKEN", "previous-token")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    monkeypatch.setattr(
+        "dsh_worker.tasks.WorkerApiClient.github_credentials",
+        lambda self, project_id: {
+            "github_ssh_private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nkey",
+            "github_token": "project-token",
+        },
+    )
+    monkeypatch.setattr(
+        "dsh_worker.tasks._ensure_github_known_hosts", lambda: Path("/tmp/ssh/known_hosts")
+    )
+
+    with tasks._github_credentials("project-1", execution_uuid):
+        assert tasks.os.environ["GITHUB_TOKEN"] == "project-token"
+        assert tasks.os.environ["GH_TOKEN"] == "project-token"
+        command = tasks.os.environ["GIT_SSH_COMMAND"]
+        assert "StrictHostKeyChecking=yes" in command
+        assert "UserKnownHostsFile=/tmp/ssh/known_hosts" in command
+        key_file = Path(command.split()[2])
+        assert key_file.read_text(encoding="utf-8").strip().endswith("key")
+        assert oct(key_file.stat().st_mode & 0o777) == "0o600"
+        key_dir = key_file.parent
+
+    assert tasks.os.environ["GITHUB_TOKEN"] == "previous-token"
+    assert "GH_TOKEN" not in tasks.os.environ
+    assert "GIT_SSH_COMMAND" not in tasks.os.environ
+    assert not key_dir.exists()
+
+
+def test_github_credentials_without_project_id_leaves_environment(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(
+        "dsh_worker.tasks.WorkerApiClient.github_credentials",
+        lambda self, project_id: (_ for _ in ()).throw(AssertionError("must not fetch")),
+    )
+
+    with tasks._github_credentials(None, uuid.uuid4()):
+        assert "GITHUB_TOKEN" not in tasks.os.environ
+
+
+def test_github_credentials_fetch_failure_is_best_effort(monkeypatch):
+    def fail(self, project_id):
+        raise RuntimeError("backend unavailable")
+
+    monkeypatch.setattr("dsh_worker.tasks.WorkerApiClient.github_credentials", fail)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    with tasks._github_credentials("project-1", uuid.uuid4()):
+        assert "GITHUB_TOKEN" not in tasks.os.environ
+
+
 def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     harness_options = {}
     install_calls = []
