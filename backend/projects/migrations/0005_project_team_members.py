@@ -1,7 +1,6 @@
 """Add explicit employee membership to projects."""
 
 from django.db import migrations, models
-import django.db.models.deletion
 
 
 def populate_existing_project_teams(apps, schema_editor):
