@@ -29,6 +29,7 @@ if HEARTBEAT_INTERVAL_SECONDS <= 0:
 
 
 def _report_failure(  # noqa: PLR0913
+    *,
     step_id: str,
     worker_id: str,
     task_id: str,
@@ -330,22 +331,23 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         raise
     except SoftTimeLimitExceeded:
         _report_failure(
-            str(step_uuid),
-            worker_id,
-            task_id,
-            attempt_id,
-            "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
-            self,
+            step_id=str(step_uuid),
+            worker_id=worker_id,
+            task_id=task_id,
+            attempt_id=attempt_id,
+            message="Этап превысил лимит времени; workspace и DSH-сессия сохранены "
+            "для восстановления.",
+            task=self,
         )
         raise
     except Exception as exc:
         _report_failure(
-            str(step_uuid),
-            worker_id,
-            task_id,
-            attempt_id,
-            f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            self,
+            step_id=str(step_uuid),
+            worker_id=worker_id,
+            task_id=task_id,
+            attempt_id=attempt_id,
+            message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
+            task=self,
         )
         raise
     finally:
