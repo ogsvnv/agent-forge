@@ -75,34 +75,43 @@
     });
   }
 
+  async function loadTaskOptions(selectedProjectId: string): Promise<void> {
+    const query = selectedProjectId
+      ? "?project_id=" + encodeURIComponent(selectedProjectId)
+      : "";
+    const response = await fetch("/api/v1/tasks/options/" + query, {
+      headers: { Accept: "application/json" },
+      cache: "no-store"
+    });
+    const payload = (await response.json()) as {
+      positions?: PositionOption[];
+      projects?: ProjectOption[];
+      detail?: string;
+    };
+    if (!response.ok) {
+      throw new Error(payload.detail || "Не удалось загрузить данные для назначения.");
+    }
+    positions = payload.positions ?? [];
+    projects = payload.projects ?? [];
+  }
+
   async function loadData(): Promise<void> {
     try {
-      const [tasksResponse, optionsResponse] = await Promise.all([
+      const [tasksResponse] = await Promise.all([
         fetch("/api/v1/tasks/", {
           headers: { Accept: "application/json" },
           cache: "no-store"
         }),
-        fetch("/api/v1/tasks/options/", {
-          headers: { Accept: "application/json" },
-          cache: "no-store"
-        })
+        loadTaskOptions(projectId)
       ]);
-      const [tasksPayload, optionsPayload] = await Promise.all([
-        tasksResponse.json(),
-        optionsResponse.json()
-      ]) as [
-        { tasks?: ProjectTask[]; detail?: string },
-        { positions?: PositionOption[]; projects?: ProjectOption[]; detail?: string }
-      ];
+      const tasksPayload = (await tasksResponse.json()) as {
+        tasks?: ProjectTask[];
+        detail?: string;
+      };
       if (!tasksResponse.ok) {
         throw new Error(tasksPayload.detail || "Не удалось загрузить задачи.");
       }
-      if (!optionsResponse.ok) {
-        throw new Error(optionsPayload.detail || "Не удалось загрузить данные для назначения.");
-      }
       tasks = tasksPayload.tasks ?? [];
-      positions = optionsPayload.positions ?? [];
-      projects = optionsPayload.projects ?? [];
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки задач.";
@@ -120,13 +129,19 @@
     executorId = "";
   }
 
-  function openCreateDialog(): void {
+  async function openCreateDialog(): Promise<void> {
     resetForm();
     notice = "";
-    taskDialog?.showModal();
+    loadError = "";
+    try {
+      await loadTaskOptions("");
+      taskDialog?.showModal();
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки сотрудников.";
+    }
   }
 
-  function openEditDialog(task: ProjectTask): void {
+  async function openEditDialog(task: ProjectTask): Promise<void> {
     editingTaskId = task.id;
     title = task.title;
     description = task.description;
@@ -134,7 +149,29 @@
     positionId = String(task.position.id);
     executorId = task.executor.id;
     notice = "";
-    taskDialog?.showModal();
+    loadError = "";
+    try {
+      await loadTaskOptions(projectId);
+      if (!availableEmployees.some((employee) => employee.id === executorId)) {
+        executorId = "";
+      }
+      taskDialog?.showModal();
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки сотрудников.";
+    }
+  }
+
+  async function changeProject(): Promise<void> {
+    executorId = "";
+    loadError = "";
+    try {
+      await loadTaskOptions(projectId);
+      if (!availableEmployees.length) {
+        executorId = "";
+      }
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки команды проекта.";
+    }
   }
 
   function changePosition(): void {
@@ -262,7 +299,7 @@
     <h1>Задачи</h1>
     <p>Планируйте работу и назначайте исполнителей по должностям.</p>
   </div>
-  <button class="primary-link create-button" type="button" onclick={openCreateDialog}>
+  <button class="primary-link create-button" type="button" onclick={() => void openCreateDialog()}>
     ＋ Новая задача
   </button>
 </section>
@@ -368,7 +405,7 @@
                 <td class="date-cell">{formatDate(task.created_at)}</td>
                 <td>
                   <div class="row-actions">
-                    <button type="button" aria-label={"Изменить задачу " + task.title} title={task.workflow_step ? "Задача передана DSH и не редактируется" : ""} disabled={task.workflow_step !== null} onclick={() => openEditDialog(task)}>Изменить</button>
+                    <button type="button" aria-label={"Изменить задачу " + task.title} title={task.workflow_step ? "Задача передана DSH и не редактируется" : ""} disabled={task.workflow_step !== null} onclick={() => void openEditDialog(task)}>Изменить</button>
                     <button class="delete-button" type="button" aria-label={"Удалить задачу " + task.title} disabled={workflowIsActive(task) || actionTaskId === task.id} onclick={() => void deleteTask(task)}>×</button>
                   </div>
                 </td>
@@ -402,7 +439,7 @@
     </label>
     <label>
       Проект
-      <select bind:value={projectId}>
+      <select bind:value={projectId} onchange={() => void changeProject()}>
         <option value="">Без привязки к проекту</option>
         {#each projects as project (project.id)}
           <option value={project.id}>{project.name}</option>

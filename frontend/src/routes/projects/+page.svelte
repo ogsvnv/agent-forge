@@ -9,8 +9,6 @@
     default_branch: string;
     status: string;
     status_label: string;
-    stages_total: number;
-    stages_completed: number;
     updated_at: string;
   };
 
@@ -61,7 +59,7 @@
   <div>
     <div class="eyebrow">AGENT FORGE / PROJECT MANAGEMENT</div>
     <h1>Проекты</h1>
-    <p>Project Manager координирует задачи, этапы и работу AI-команды.</p>
+    <p>Project Manager координирует задачи и работу AI-команды.</p>
   </div>
   <div class="heading-actions">
     <a class="back-link" href="/office">← Вернуться в офис</a>
@@ -78,17 +76,13 @@
     <span>В работе</span>
     <strong>{activeCount}</strong>
   </article>
-  <article class="panel summary-card">
-    <span>Этапов в каждом проекте</span>
-    <strong>8</strong>
-  </article>
 </section>
 
 <section class="projects-section">
   <div class="section-heading">
     <div>
       <h2>Портфель проектов</h2>
-      <p>Выберите проект, чтобы открыть его этапы управления.</p>
+      <p>Выберите проект, чтобы открыть его состояние.</p>
     </div>
     <span class="count">{projects.length.toString().padStart(2, "0")}</span>
   </div>
@@ -101,7 +95,7 @@
     <div class="panel empty-state">
       <div class="empty-icon">◫</div>
       <h3>Проектов пока нет</h3>
-      <p>Создайте первый проект. Для него автоматически появятся восемь этапов управления.</p>
+      <p>Создайте первый проект.</p>
       <a class="primary-link" href="/projects/new">Создать проект</a>
     </div>
   {:else}
@@ -117,13 +111,6 @@
           {#if project.repository_url}
             <div class="repository">{project.repository_url}</div>
           {/if}
-          <div class="progress-heading">
-            <span>Прогресс этапов</span>
-            <strong>{project.stages_completed}/{project.stages_total}</strong>
-          </div>
-          <div class="progress-track" aria-label={"Завершено этапов: " + project.stages_completed + " из " + project.stages_total}>
-            <span style={"width: " + (project.stages_total ? project.stages_completed / project.stages_total * 100 : 0) + "%"}></span>
-          </div>
           <div class="card-footer">
             <small>Обновлён {formatDate(project.updated_at)}</small>
             <strong>Открыть проект <span>→</span></strong>
@@ -160,10 +147,6 @@
   .project-card h3 { margin: 16px 0 7px; color: #344b3c; font: 600 16px "Space Grotesk", sans-serif; }
   .description { min-height: 37px; margin: 0; color: #87948a; font-size: 11px; line-height: 1.65; }
   .repository { overflow: hidden; margin-top: 10px; color: #718679; font: 10px monospace; text-overflow: ellipsis; white-space: nowrap; }
-  .progress-heading { display: flex; justify-content: space-between; margin-top: 19px; color: #89968d; font-size: 10px; }
-  .progress-heading strong { color: #4e6956; }
-  .progress-track { height: 6px; overflow: hidden; margin-top: 8px; border-radius: 10px; background: #edf1ec; }
-  .progress-track span { display: block; height: 100%; border-radius: inherit; background: #79a987; }
   .card-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 13px; border-top: 1px solid #edf0ec; }
   .card-footer small { color: #a0aaa2; font-size: 9px; }
   .card-footer strong { color: #477456; font-size: 10px; white-space: nowrap; }

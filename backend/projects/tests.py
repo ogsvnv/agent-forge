@@ -1,4 +1,4 @@
-"""Tests for project management and its eight persisted stages."""
+"""Tests for project management."""
 
 from http import HTTPStatus
 from unittest.mock import patch
@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from projects.models import Project, ProjectStage
+from projects.models import Project
 
 
 class ProjectApiTests(TestCase):
@@ -21,19 +21,7 @@ class ProjectApiTests(TestCase):
             )
         )
 
-    def test_project_creation_builds_eight_default_stages(self):
-        project = Project.objects.create(
-            name="Agent Forge",
-            description="AI development company",
-            repository_url="git@github.com:ogsvnv/agent-forge.git",
-        )
-
-        stages = list(project.stages.all())
-        self.assertEqual(len(stages), 8)
-        self.assertEqual([stage.number for stage in stages], list(range(1, 9)))
-        self.assertTrue(all(stage.responsible_agent is None for stage in stages))
-
-    def test_project_creation_api_creates_project_and_eight_stages(self):
+    def test_project_creation_api_creates_project(self):
         response = self.client.post(
             reverse("projects-list"),
             data={
@@ -53,8 +41,7 @@ class ProjectApiTests(TestCase):
         self.assertEqual(project.repository_url, "https://github.com/ogsvnv/agent-forge")
         self.assertEqual(project.default_branch, "develop")
         self.assertEqual(project.status, Project.Status.PLANNED)
-        self.assertEqual(len(payload["stages"]), 8)
-        self.assertEqual(project.stages.count(), 8)
+        self.assertNotIn("stages", payload)
 
     def test_project_creation_api_defaults_empty_branch_to_main(self):
         response = self.client.post(
@@ -93,7 +80,6 @@ class ProjectApiTests(TestCase):
         project = Project.objects.get(pk=response.json()["project"]["id"])
         self.assertEqual(project.repository_url, "")
         self.assertEqual(project.default_branch, "main")
-        self.assertEqual(project.stages.count(), 8)
 
     def test_project_creation_api_rejects_non_github_repository_url(self):
         response = self.client.post(
@@ -140,25 +126,18 @@ class ProjectApiTests(TestCase):
         payload = response.json()
         self.assertEqual(len(payload["projects"]), 1)
         self.assertEqual(payload["projects"][0]["id"], str(project.pk))
-        self.assertEqual(payload["projects"][0]["stages_total"], 8)
-        self.assertEqual(payload["projects"][0]["stages_completed"], 0)
+        self.assertNotIn("stages_total", payload["projects"][0])
 
-    def test_project_detail_returns_ordered_stages_and_responsible_agents(self):
+    def test_project_detail_returns_project_fields(self):
         project = Project.objects.create(name="Agent Forge")
-        project.stages.filter(number=1).update(
-            status=ProjectStage.Status.COMPLETED,
-            responsible_agent=AgentProfile.objects.get(slug="project-manager"),
-        )
-        project.stages.filter(number=2).update(status=ProjectStage.Status.IN_PROGRESS)
 
         response = self.client.get(reverse("project-detail", kwargs={"project_id": project.pk}))
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
         payload = response.json()["project"]
-        self.assertEqual(payload["stages_completed"], 1)
-        self.assertEqual([stage["number"] for stage in payload["stages"]], list(range(1, 9)))
-        self.assertEqual(payload["stages"][0]["status"], ProjectStage.Status.COMPLETED)
-        self.assertEqual(payload["stages"][0]["responsible_agent"]["slug"], "project-manager")
+        self.assertEqual(payload["id"], str(project.pk))
+        self.assertEqual(payload["name"], "Agent Forge")
+        self.assertNotIn("stages", payload)
 
     def test_project_detail_returns_404_for_unknown_project(self):
         response = self.client.get(
@@ -172,6 +151,187 @@ class ProjectApiTests(TestCase):
 
     def test_project_manager_profile_is_seeded(self):
         self.assertTrue(AgentProfile.objects.filter(slug="project-manager").exists())
+
+    def test_project_creation_stores_credentials_without_serializing_them(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "Agent Forge",
+                "repository_url": "https://github.com/ogsvnv/agent-forge",
+                "github_ssh_private_key": (
+                    "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
+                ),
+                "github_token": "ghp_test_token",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        payload = response.json()["project"]
+        self.assertNotIn("github_ssh_private_key", payload)
+        self.assertNotIn("github_token", payload)
+        self.assertTrue(payload["has_github_ssh_key"])
+        self.assertTrue(payload["has_github_token"])
+        project = Project.objects.get(pk=payload["id"])
+        self.assertIn("BEGIN OPENSSH PRIVATE KEY", project.github_ssh_private_key)
+        self.assertEqual(project.github_token, "ghp_test_token")
+        self.assertTrue(project.has_github_credentials)
+
+    def test_project_creation_rejects_oversized_ssh_key(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Agent Forge", "github_ssh_private_key": "x" * 8193},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+
+    def test_project_creation_assigns_only_selected_team_members(self):
+        developer = AgentProfile.objects.create(
+            slug="project-team-developer",
+            name="Разработчик проекта",
+            initials="РП",
+            role="Developer",
+            is_hired=True,
+        )
+        reviewer = AgentProfile.objects.create(
+            slug="project-team-reviewer",
+            name="Ревьюер проекта",
+            initials="РВ",
+            role="Reviewer",
+            is_hired=True,
+        )
+
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "Project with custom team",
+                "team_member_ids": [developer.slug],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        self.assertEqual(
+            list(project.team_members.values_list("slug", flat=True)),
+            [developer.slug],
+        )
+        self.assertEqual(
+            response.json()["project"]["team_members"],
+            [{"id": developer.slug, "name": developer.name, "role": developer.role}],
+        )
+        self.assertFalse(project.team_members.filter(pk=reviewer.pk).exists())
+
+    def test_project_creation_rejects_unknown_team_members(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Invalid team", "team_member_ids": ["unknown-employee"]},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.filter(name="Invalid team").exists())
+
+    def test_project_patch_updates_fields_and_credentials(self):
+        project = Project.objects.create(
+            name="Agent Forge",
+            github_ssh_private_key="old-key",
+            github_token="old-token",
+        )
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={
+                "name": "Agent Forge 2",
+                "status": "active",
+                "github_token": "new-token",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        payload = response.json()["project"]
+        self.assertEqual(payload["name"], "Agent Forge 2")
+        self.assertEqual(payload["status"], "active")
+        project.refresh_from_db()
+        self.assertEqual(project.github_token, "new-token")
+        self.assertEqual(project.github_ssh_private_key, "old-key")
+
+    def test_project_patch_empty_credential_clears_it(self):
+        project = Project.objects.create(github_token="old-token")
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"github_token": ""},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertFalse(response.json()["project"]["has_github_token"])
+        project.refresh_from_db()
+        self.assertEqual(project.github_token, "")
+
+    def test_project_patch_rejects_invalid_status(self):
+        project = Project.objects.create(name="Agent Forge")
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"status": "unknown"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        project.refresh_from_db()
+        self.assertEqual(project.status, Project.Status.PLANNED)
+
+    def test_project_patch_requires_login(self):
+        project = Project.objects.create(name="Agent Forge")
+        self.client.logout()
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"name": "Renamed"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+    def test_project_detail_replaces_team_members(self):
+        first = AgentProfile.objects.create(
+            slug="first-project-employee",
+            name="Первый сотрудник",
+            initials="ПС",
+            role="Developer",
+            is_hired=True,
+        )
+        second = AgentProfile.objects.create(
+            slug="second-project-employee",
+            name="Второй сотрудник",
+            initials="ВС",
+            role="Reviewer",
+            is_hired=True,
+        )
+        project = Project.objects.create(name="Team update project")
+        project.team_members.add(first)
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"team_member_ids": [second.slug]},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        project.refresh_from_db()
+        self.assertEqual(
+            list(project.team_members.values_list("slug", flat=True)),
+            [second.slug],
+        )
+        self.assertEqual(
+            [agent["id"] for agent in response.json()["project"]["team_members"]],
+            [second.slug],
+        )
 
 
 class ProjectApiAuthenticationTests(TestCase):

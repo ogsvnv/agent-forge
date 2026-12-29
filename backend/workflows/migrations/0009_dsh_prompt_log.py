@@ -8,7 +8,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("workflows", "0007_workspace_cleaned_at"),
+        ("workflows", "0008_alter_workflowevent_step_workflowtask_and_more"),
     ]
 
     operations = [

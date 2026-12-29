@@ -104,6 +104,63 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
     assert tasks.os.environ["DSH_PERMISSION_MODE"] == "danger-full-access"
 
 
+def test_github_credentials_scopes_key_file_and_token_to_execution(monkeypatch):
+    execution_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+    monkeypatch.setenv("GITHUB_TOKEN", "previous-token")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    monkeypatch.setattr(
+        "dsh_worker.tasks.WorkerApiClient.github_credentials",
+        lambda self, project_id: {
+            "github_ssh_private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nkey",
+            "github_token": "project-token",
+        },
+    )
+    monkeypatch.setattr(
+        "dsh_worker.tasks._ensure_github_known_hosts", lambda: Path("/tmp/ssh/known_hosts")
+    )
+
+    with tasks._github_credentials("project-1", execution_uuid):
+        assert tasks.os.environ["GITHUB_TOKEN"] == "project-token"
+        assert tasks.os.environ["GH_TOKEN"] == "project-token"
+        command = tasks.os.environ["GIT_SSH_COMMAND"]
+        assert "StrictHostKeyChecking=yes" in command
+        assert "UserKnownHostsFile=/tmp/ssh/known_hosts" in command
+        key_file = Path(command.split()[2])
+        assert key_file.read_text(encoding="utf-8").strip().endswith("key")
+        assert oct(key_file.stat().st_mode & 0o777) == "0o600"
+        key_dir = key_file.parent
+
+    assert tasks.os.environ["GITHUB_TOKEN"] == "previous-token"
+    assert "GH_TOKEN" not in tasks.os.environ
+    assert "GIT_SSH_COMMAND" not in tasks.os.environ
+    assert not key_dir.exists()
+
+
+def test_github_credentials_without_project_id_leaves_environment(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(
+        "dsh_worker.tasks.WorkerApiClient.github_credentials",
+        lambda self, project_id: (_ for _ in ()).throw(AssertionError("must not fetch")),
+    )
+
+    with tasks._github_credentials(None, uuid.uuid4()):
+        assert "GITHUB_TOKEN" not in tasks.os.environ
+
+
+def test_github_credentials_fetch_failure_is_best_effort(monkeypatch):
+    def fail(self, project_id):
+        raise RuntimeError("backend unavailable")
+
+    monkeypatch.setattr("dsh_worker.tasks.WorkerApiClient.github_credentials", fail)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    with tasks._github_credentials("project-1", uuid.uuid4()):
+        assert "GITHUB_TOKEN" not in tasks.os.environ
+
+
 def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     harness_options = {}
     install_calls = []
@@ -448,13 +505,18 @@ def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
 
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
-    with patch("dsh_worker.tasks.report_event") as report_event:
+    with (
+        patch("dsh_worker.tasks.report_event") as report_event,
+        patch("dsh_worker.tasks.report_prompt") as report_prompt,
+    ):
         result = tasks.execute_workflow_step(
             step_id=str(uuid.uuid4()),
             prompt="Проверь доступ к API и ответь OK.",
         )
 
     assert received["prompt"] == "Проверь доступ к API и ответь OK."
+    assert report_prompt.call_args.kwargs["prompt"] == "Проверь доступ к API и ответь OK."
+    assert report_prompt.call_args.kwargs["prompt_type"] == "task"
     assert result["result"] == "OK"
     event_types = [call.kwargs["event_type"] for call in report_event.call_args_list]
     assert event_types == ["dsh.started", "dsh.completed"]
@@ -495,7 +557,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     with (
         patch(
             "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-            return_value=[step_id],
+            return_value=([step_id], []),
         ),
         patch(
             "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
@@ -504,7 +566,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     ):
         assert tasks.cleanup_workspaces() == 1
 
-    acknowledge.assert_called_once_with([step_id])
+    acknowledge.assert_called_once_with([step_id], [])
     assert not workspace.exists()
     assert not legacy_task_workspace.exists()
     assert project_workspace.exists()
@@ -529,7 +591,7 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
         with (
             patch(
                 "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-                return_value=[step_id],
+                return_value=([step_id], []),
             ),
             patch(
                 "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
@@ -539,3 +601,59 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
 
     acknowledge.assert_not_called()
     assert workspace.exists()
+
+
+def test_execute_workflow_task_reports_events_with_task_kind(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    reported = []
+
+    def fake_run_dsh(**kwargs):
+        assert kwargs["session_id"] == f"workflow-task-{task_id}"
+        return "Task result."
+
+    with (
+        patch("dsh_worker.tasks.report_event", side_effect=lambda **kw: reported.append(kw)),
+        patch("dsh_worker.tasks._run_dsh", side_effect=fake_run_dsh),
+    ):
+        result = tasks.execute_workflow_task(
+            task_id=task_id,
+            prompt="Do the work.",
+        )
+
+    assert result["result"] == "Task result."
+    assert [event["event_type"] for event in reported] == ["dsh.started", "dsh.completed"]
+    assert all(event.get("kind") == "task" for event in reported)
+    assert all(event["step_id"] == task_id for event in reported)
+    assert (workspaces / ".state" / f"{task_id}.json").exists()
+
+
+def test_cleanup_removes_task_workspace_and_acknowledges_task_ids(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    workspace = workspaces / task_id
+    workspace.mkdir(parents=True)
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    with (
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+            return_value=([], [task_id]),
+        ),
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            return_value=1,
+        ) as acknowledge,
+    ):
+        assert tasks.cleanup_workspaces() == 1
+
+    acknowledge.assert_called_once_with([], [task_id])
+    assert not workspace.exists()

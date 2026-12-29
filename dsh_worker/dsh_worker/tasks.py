@@ -1,5 +1,6 @@
 """Execute DSH requests and relay their results to Django."""
 
+import contextlib
 import fcntl
 import json
 import logging
@@ -11,9 +12,9 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from collections.abc import Callable
 from http import HTTPStatus
 from pathlib import Path
-from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -40,6 +41,7 @@ def _report_failure(  # noqa: PLR0913
     attempt_id: str,
     message: str,
     task: Any,
+    kind: str = "step",
 ) -> None:
     """Try to report a task failure without masking the original exception."""
     try:
@@ -49,6 +51,7 @@ def _report_failure(  # noqa: PLR0913
             message=message,
             event_id=f"{task_id}:{attempt_id}:failed",
             worker_id=worker_id,
+            kind=kind,
         )
     except WorkerApiError as exc:
         if exc.status_code is None or exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
@@ -58,18 +61,20 @@ def _report_failure(  # noqa: PLR0913
                 max_retries=API_MAX_RETRIES,
             ) from exc
         if exc.code not in {"lease_lost", "step_terminal"}:
-            logger.exception("Unable to report DSH failure for step %s", step_id)
+            logger.exception("Unable to report DSH failure for execution %s", step_id)
     except Exception:
-        logger.exception("Unable to report DSH failure for step %s", step_id)
+        logger.exception("Unable to report DSH failure for execution %s", step_id)
 
 
-def _heartbeat_loop(stop_event: threading.Event, step_id: str, worker_id: str) -> None:
+def _heartbeat_loop(
+    stop_event: threading.Event, step_id: str, worker_id: str, kind: str = "step"
+) -> None:
     """Refresh the Django lease while the DSH SDK is executing."""
     while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
         try:
-            report_heartbeat(step_id=step_id, worker_id=worker_id)
+            report_heartbeat(step_id=step_id, worker_id=worker_id, kind=kind)
         except Exception:
-            logger.exception("Unable to send DSH heartbeat for step %s", step_id)
+            logger.exception("Unable to send DSH heartbeat for execution %s", step_id)
 
 
 SOFT_TIME_LIMIT_SECONDS = int(os.getenv("DSH_TASK_SOFT_TIME_LIMIT_SECONDS", "3600"))
@@ -338,6 +343,85 @@ def _build_dsh_harness_options(  # noqa: PLR0913
     return harness_options
 
 
+def _ensure_github_known_hosts() -> Path | None:
+    """Cache GitHub's host key once per container for StrictHostKeyChecking."""
+    known_hosts = Path("/tmp/ssh/known_hosts")
+    if known_hosts.exists():
+        return known_hosts
+    try:
+        known_hosts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with known_hosts.open("w", encoding="utf-8") as host_file:
+            subprocess.run(
+                ["ssh-keyscan", "-t", "ed25519", "github.com"],
+                check=True,
+                stdout=host_file,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+        known_hosts.chmod(0o600)
+        return known_hosts
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("Unable to fetch GitHub host key; using accept-new host checking")
+        return None
+
+
+@contextlib.contextmanager
+def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
+    """Scope a project's GitHub credentials to one DSH execution.
+
+    The SSH private key is written to an ephemeral 0600 file referenced by
+    GIT_SSH_COMMAND and GITHUB_TOKEN/GH_TOKEN are exported. Previous
+    environment values are restored and the key material is removed when the
+    execution ends, so credentials never leak between projects.
+    """
+    saved: dict[str, str | None] = {}
+    key_dir: Path | None = None
+
+    def _set_env(name: str, value: str) -> None:
+        if name not in saved:
+            saved[name] = os.environ.get(name)
+        os.environ[name] = value
+
+    try:
+        if project_id:
+            try:
+                credentials = WorkerApiClient().github_credentials(project_id)
+            except Exception:  # noqa: BLE001 - credentials are best-effort
+                logger.exception("Unable to fetch GitHub credentials for project %s", project_id)
+                credentials = {}
+            private_key = credentials.get("github_ssh_private_key", "").strip()
+            token = credentials.get("github_token", "").strip()
+            if private_key:
+                key_dir = Path(tempfile.mkdtemp(prefix=f"af-github-{execution_uuid}-"))
+                key_file = key_dir / "id"
+                key_file.write_text(private_key + "\n", encoding="utf-8")
+                os.chmod(key_file, 0o600)
+                known_hosts = _ensure_github_known_hosts()
+                if known_hosts is not None:
+                    _set_env(
+                        "GIT_SSH_COMMAND",
+                        f"ssh -i {key_file} -o UserKnownHostsFile={known_hosts} "
+                        "-o StrictHostKeyChecking=yes",
+                    )
+                else:
+                    _set_env(
+                        "GIT_SSH_COMMAND",
+                        f"ssh -i {key_file} -o StrictHostKeyChecking=accept-new",
+                    )
+            if token:
+                _set_env("GITHUB_TOKEN", token)
+                _set_env("GH_TOKEN", token)
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if key_dir is not None:
+            shutil.rmtree(key_dir, ignore_errors=True)
+
+
 def _run_dsh(  # noqa: PLR0913
     *,
     dsh_home: Path,
@@ -395,18 +479,11 @@ def _run_dsh(  # noqa: PLR0913
     return result.final_response or ""
 
 
-@app.task(
-    bind=True,
-    name="dsh_worker.tasks.execute_workflow_step",
-    acks_late=True,
-    reject_on_worker_lost=True,
-    soft_time_limit=SOFT_TIME_LIMIT_SECONDS,
-    time_limit=HARD_TIME_LIMIT_SECONDS,
-)
-def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
-    self: Any,
+def _execute_workflow_execution(  # noqa: PLR0912, PLR0913, PLR0915
+    task: Any,
+    kind: str,
     *,
-    step_id: str,
+    execution_id: str,
     prompt: str,
     model: str | None = None,
     provider: str | None = None,
@@ -416,25 +493,25 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     project_id: str | None = None,
 ) -> dict[str, str]:
     """Run DSH in a workspace isolated to this DSH session."""
-    step_uuid = uuid.UUID(step_id)
+    execution_uuid = uuid.UUID(execution_id)
     project_uuid = uuid.UUID(project_id) if project_id else None
-    task_id = str(self.request.id or uuid.uuid4())
+    task_id = str(task.request.id or uuid.uuid4())
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{task_id}"[:120]
-    # Unique per attempt: task_id is deterministic per step and the pid can
-    # repeat after a container restart, so without this the backend
+    # Unique per attempt: task_id is deterministic per execution and the pid
+    # can repeat after a container restart, so without this the backend
     # idempotency check would swallow dsh.started and never grant the lease.
     attempt_id = uuid.uuid4().hex[:12]
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
-    state_file = workspace_root / ".state" / f"{step_uuid}.json"
-    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(step_uuid)
-    session_id = f"workflow-step-{step_uuid}"
-    session_workspace = workspace_root / "sessions" / str(step_uuid)
+    state_file = workspace_root / ".state" / f"{execution_uuid}.json"
+    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(execution_uuid)
+    session_id = f"workflow-{kind}-{execution_uuid}"
+    session_workspace = workspace_root / "sessions" / str(execution_uuid)
     legacy_workspace = (
         workspace_root / "projects" / str(project_uuid)
         if project_uuid
-        else workspace_root / str(step_uuid)
+        else workspace_root / str(execution_uuid)
     )
     # Resume in-flight sessions created before workspaces became session-scoped.
     preserve_legacy_workspace = (
@@ -444,7 +521,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     lock_path = (
         workspace_root / f".project-{project_uuid}.lock"
         if preserve_legacy_workspace and project_uuid
-        else workspace_root / f".{step_uuid}.lock"
+        else workspace_root / f".{execution_uuid}.lock"
     )
 
     try:
@@ -459,19 +536,20 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise RuntimeError(f"Workflow step {step_uuid} is already running") from exc
+                raise RuntimeError(f"Workflow {kind} {execution_uuid} is already running") from exc
 
             report_event(
-                step_id=str(step_uuid),
+                step_id=str(execution_uuid),
                 event_type="dsh.started",
                 message="DSH начал выполнение задачи.",
                 event_id=f"{task_id}:{attempt_id}:started",
                 worker_id=worker_id,
                 payload={"session_id": session_id},
+                kind=kind,
             )
             heartbeat_thread = threading.Thread(
                 target=_heartbeat_loop,
-                args=(heartbeat_stop, str(step_uuid), worker_id),
+                args=(heartbeat_stop, str(execution_uuid), worker_id, kind),
                 daemon=True,
             )
             heartbeat_thread.start()
@@ -496,29 +574,36 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                     state_file,
                     {"status": "running", "session_id": session_id},
                 )
-                def log_prompt(actual_prompt: str, prompt_type: str) -> None:
-                    report_prompt(
-                        step_id=str(step_uuid),
-                        worker_id=worker_id,
-                        session_id=session_id,
-                        attempt_id=attempt_id,
-                        prompt_type=prompt_type,
-                        prompt=actual_prompt,
-                    )
 
-                final_response = _run_dsh(
-                    dsh_home=dsh_home,
-                    workspace=workspace,
-                    session_id=session_id,
-                    prompt=prompt,
-                    resume=state["status"] == "running",
-                    model=model,
-                    provider=provider,
-                    base_url=base_url,
-                    max_tokens=max_tokens,
-                    reasoning_effort=reasoning_effort,
-                    prompt_logger=log_prompt,
-                )
+                def log_prompt(actual_prompt: str, prompt_type: str) -> None:
+                    try:
+                        report_prompt(
+                            step_id=str(execution_uuid),
+                            worker_id=worker_id,
+                            session_id=session_id,
+                            attempt_id=attempt_id,
+                            prompt_type=prompt_type,
+                            prompt=actual_prompt,
+                        )
+                    except Exception:  # noqa: BLE001 - prompt logging is best-effort
+                        logger.warning(
+                            "Failed to persist DSH prompt for %s", execution_uuid, exc_info=True
+                        )
+
+                with _github_credentials(project_id, execution_uuid):
+                    final_response = _run_dsh(
+                        dsh_home=dsh_home,
+                        workspace=workspace,
+                        session_id=session_id,
+                        prompt=prompt,
+                        resume=state["status"] == "running",
+                        model=model,
+                        provider=provider,
+                        base_url=base_url,
+                        max_tokens=max_tokens,
+                        reasoning_effort=reasoning_effort,
+                        prompt_logger=log_prompt,
+                    )
                 _write_state(
                     state_file,
                     {
@@ -534,23 +619,24 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             "result": final_response[:20000],
         }
         report_event(
-            step_id=str(step_uuid),
+            step_id=str(execution_uuid),
             event_type="dsh.completed",
             message=final_response[:500] or "DSH завершил задачу.",
             event_id=f"{task_id}:{attempt_id}:completed",
             worker_id=worker_id,
             payload=payload,
+            kind=kind,
         )
         return payload
     except WorkerApiError as exc:
         if exc.code == "lease_lost":
-            logger.info("DSH worker lost ownership of step %s", step_uuid)
+            logger.info("DSH worker lost ownership of execution %s", execution_uuid)
             return {"status": "lease_lost"}
         if exc.code == "step_terminal":
-            logger.info("DSH step %s is already terminal", step_uuid)
+            logger.info("DSH execution %s is already terminal", execution_uuid)
             return {"status": "already_terminal"}
         if exc.status_code is None or exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
-            raise self.retry(
+            raise task.retry(
                 exc=exc,
                 countdown=API_RETRY_DELAY_SECONDS,
                 max_retries=API_MAX_RETRIES,
@@ -558,29 +644,101 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         raise
     except SoftTimeLimitExceeded:
         _report_failure(
-            step_id=str(step_uuid),
+            step_id=str(execution_uuid),
             worker_id=worker_id,
             task_id=task_id,
             attempt_id=attempt_id,
             message="Этап превысил лимит времени; workspace и DSH-сессия сохранены "
             "для восстановления.",
-            task=self,
+            task=task,
+            kind=kind,
         )
         raise
     except Exception as exc:
         _report_failure(
-            step_id=str(step_uuid),
+            step_id=str(execution_uuid),
             worker_id=worker_id,
             task_id=task_id,
             attempt_id=attempt_id,
             message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            task=self,
+            task=task,
+            kind=kind,
         )
         raise
     finally:
         heartbeat_stop.set()
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=1)
+
+
+@app.task(
+    bind=True,
+    name="dsh_worker.tasks.execute_workflow_step",
+    acks_late=True,
+    reject_on_worker_lost=True,
+    soft_time_limit=SOFT_TIME_LIMIT_SECONDS,
+    time_limit=HARD_TIME_LIMIT_SECONDS,
+)
+def execute_workflow_step(  # noqa: PLR0913
+    self: Any,
+    *,
+    step_id: str,
+    prompt: str,
+    model: str | None = None,
+    provider: str | None = None,
+    base_url: str | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, str]:
+    """Run DSH for one legacy workflow step."""
+    return _execute_workflow_execution(
+        self,
+        "step",
+        execution_id=step_id,
+        prompt=prompt,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        project_id=project_id,
+    )
+
+
+@app.task(
+    bind=True,
+    name="dsh_worker.tasks.execute_workflow_task",
+    acks_late=True,
+    reject_on_worker_lost=True,
+    soft_time_limit=SOFT_TIME_LIMIT_SECONDS,
+    time_limit=HARD_TIME_LIMIT_SECONDS,
+)
+def execute_workflow_task(  # noqa: PLR0913
+    self: Any,
+    *,
+    task_id: str,
+    prompt: str,
+    model: str | None = None,
+    provider: str | None = None,
+    base_url: str | None = None,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, str]:
+    """Run DSH for one workflow task."""
+    return _execute_workflow_execution(
+        self,
+        "task",
+        execution_id=task_id,
+        prompt=prompt,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        project_id=project_id,
+    )
 
 
 def _remove_workspace_path(path: Path, expected_parent: Path) -> None:
@@ -599,14 +757,15 @@ def _remove_workspace_path(path: Path, expected_parent: Path) -> None:
 def cleanup_workspaces() -> int:
     """Remove only workspaces Django confirms are old and terminal."""
     client = WorkerApiClient()
-    step_ids = client.cleanup_candidates()
+    step_ids, task_ids = client.cleanup_candidates()
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
     dsh_home_root = Path(os.getenv("DSH_HOME", "/dsh-home"))
     state_root = workspace_root / ".state"
     workspace_root.mkdir(parents=True, exist_ok=True)
 
     removed_step_ids = []
-    for step_id in step_ids:
+    removed_task_ids = []
+    for step_id in [*step_ids, *task_ids]:
         try:
             step_uuid = uuid.UUID(step_id)
         except (ValueError, TypeError, AttributeError):
@@ -631,12 +790,18 @@ def cleanup_workspaces() -> int:
                 _remove_workspace_path(legacy_task_workspace, workspace_root)
                 _remove_workspace_path(dsh_home, dsh_home_root)
                 _remove_workspace_path(state_file, state_root)
-                removed_step_ids.append(str(step_uuid))
+                if str(step_uuid) in task_ids:
+                    removed_task_ids.append(str(step_uuid))
+                else:
+                    removed_step_ids.append(str(step_uuid))
         except OSError:
             logger.exception("Unable to clean DSH workspace %s", step_uuid)
 
-    if removed_step_ids:
-        client.acknowledge_workspace_cleanup(removed_step_ids)
+    if removed_step_ids or removed_task_ids:
+        client.acknowledge_workspace_cleanup(removed_step_ids, removed_task_ids)
 
-    logger.info("Removed %s expired DSH workspaces", len(removed_step_ids))
-    return len(removed_step_ids)
+    logger.info(
+        "Removed %s expired DSH workspaces",
+        len(removed_step_ids) + len(removed_task_ids),
+    )
+    return len(removed_step_ids) + len(removed_task_ids)

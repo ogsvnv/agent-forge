@@ -1,6 +1,7 @@
 """Tests for the authenticated DSH Worker JSON API."""
 
 import json
+import uuid
 from datetime import timedelta
 from http import HTTPStatus
 
@@ -9,7 +10,13 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from workflows.models import DshPromptLog, WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.models import (
+    DshPromptLog,
+    WorkflowEvent,
+    WorkflowRun,
+    WorkflowStep,
+    WorkflowTask,
+)
 
 
 @override_settings(DSH_WORKER_API_TOKEN="test-worker-token")
@@ -352,7 +359,6 @@ class DshWorkerApiTests(TestCase):
         )
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
 
-
     def test_prompt_is_saved_exactly_and_duplicate_requests_are_idempotent(self):
         started = self.post(
             self.event_url,
@@ -448,3 +454,148 @@ class DshWorkerApiTests(TestCase):
         self.assertEqual(invalid.status_code, HTTPStatus.BAD_REQUEST)
         self.assertEqual(unauthorized.status_code, HTTPStatus.UNAUTHORIZED)
         self.assertEqual(DshPromptLog.objects.count(), 0)
+
+
+@override_settings(DSH_WORKER_API_TOKEN="test-worker-token")
+class DshWorkerTaskApiTests(TestCase):
+    """Verify the task-scoped DSH Worker JSON API mirrors the step API."""
+
+    def setUp(self):
+        self.agent = AgentProfile.objects.get(slug="developer")
+        self.run = WorkflowRun.objects.create(title="Worker task API")
+        self.task = WorkflowTask.objects.create(
+            run=self.run,
+            agent=self.agent,
+            title="Implement feature",
+            description="Do the thing.",
+        )
+        self.worker_id = "dsh-worker-test:123:task-1"
+        self.event_url = reverse("dsh-worker-task-event", args=(self.task.pk,))
+        self.heartbeat_url = reverse("dsh-worker-task-heartbeat", args=(self.task.pk,))
+
+    def post(self, url, payload, token="test-worker-token"):
+        headers = {}
+        if token:
+            headers["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        return self.client.post(
+            url,
+            data=json.dumps(payload),
+            content_type="application/json",
+            **headers,
+        )
+
+    def test_start_event_claims_task_and_returns_json_status(self):
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "message": "DSH начал работу.",
+                "event_id": "task-event-started-1",
+                "payload": {"session_id": "task-session-1"},
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["task_status"], WorkflowTask.Status.RUNNING)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.worker_id, self.worker_id)
+        self.assertIsNotNone(self.task.heartbeat_at)
+        self.assertEqual(self.task.dsh_session_id, "task-session-1")
+        self.assertTrue(WorkflowEvent.objects.filter(task=self.task).exists())
+
+    def test_heartbeat_updates_only_for_current_worker(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "task-event-started-heartbeat",
+            },
+        )
+        old_timestamp = timezone.now() - timedelta(minutes=2)
+        WorkflowTask.objects.filter(pk=self.task.pk).update(heartbeat_at=old_timestamp)
+
+        response = self.post(
+            self.heartbeat_url,
+            {"schema_version": "1.0", "worker_id": self.worker_id},
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.task.refresh_from_db()
+        self.assertGreater(self.task.heartbeat_at, old_timestamp)
+
+        stale = self.post(
+            self.heartbeat_url,
+            {"schema_version": "1.0", "worker_id": "another-worker"},
+        )
+        self.assertEqual(stale.status_code, HTTPStatus.CONFLICT)
+
+    def test_completion_persists_result_and_releases_worker_ownership(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "task-event-started-complete",
+            },
+        )
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.completed",
+                "message": "Готово.",
+                "event_id": "task-event-completed",
+                "payload": {"result": "Final result text."},
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["task_status"], WorkflowTask.Status.SUCCEEDED)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.result, "Final result text.")
+        self.assertEqual(self.task.worker_id, "")
+        self.assertIsNotNone(self.task.finished_at)
+
+    def test_unknown_task_returns_404(self):
+        response = self.post(
+            reverse("dsh-worker-task-event", args=(uuid.uuid4(),)),
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "task-event-unknown",
+            },
+        )
+        self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+
+    def test_cleanup_candidates_include_expired_terminal_tasks(self):
+        old = timezone.now() - timedelta(days=30)
+        WorkflowTask.objects.filter(pk=self.task.pk).update(
+            status=WorkflowTask.Status.SUCCEEDED,
+            finished_at=old,
+        )
+        response = self.post(
+            reverse("dsh-worker-cleanup-candidates"),
+            {"schema_version": "1.0"},
+        )
+        self.assertIn(str(self.task.pk), response.json()["task_ids"])
+
+    def test_cleanup_complete_marks_terminal_tasks(self):
+        old = timezone.now() - timedelta(days=30)
+        WorkflowTask.objects.filter(pk=self.task.pk).update(
+            status=WorkflowTask.Status.SUCCEEDED,
+            finished_at=old,
+        )
+        response = self.post(
+            reverse("dsh-worker-cleanup-complete"),
+            {"schema_version": "1.0", "task_ids": [str(self.task.pk)]},
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["updated_tasks"], 1)
+        self.task.refresh_from_db()
+        self.assertIsNotNone(self.task.workspace_cleaned_at)
