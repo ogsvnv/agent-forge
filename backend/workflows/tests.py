@@ -12,10 +12,12 @@ from projects.models import Project
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
 from workflows.orchestration import (
     _dispatch_step,
+    create_workflow_task,
     dispatch_ready_project_steps,
+    dispatch_ready_workflow_tasks,
     normalize_github_repository_url,
 )
 from workflows.pipeline import PROJECT_PIPELINE
@@ -595,3 +597,80 @@ class DshDispatchTests(TestCase):
             send_task.call_args.args[0],
             "dsh_worker.tasks.execute_workflow_step",
         )
+
+
+class WorkflowTaskDispatchTests(TestCase):
+    """Verify dependency-aware dispatch of workflow tasks."""
+
+    def setUp(self):
+        self.agent = AgentProfile.objects.create(
+            slug="task-developer",
+            name="Task Developer",
+            initials="TD",
+            role="Developer",
+            is_hired=True,
+        )
+        self.project = Project.objects.create(name="Task dispatch project")
+
+    @staticmethod
+    def _enqueue(**kwargs):
+        return kwargs["celery_task_id"]
+
+    def _dispatch(self):
+        with patch(
+            "workflows.orchestration.enqueue_dsh_task_execution",
+            side_effect=self._enqueue,
+        ):
+            return dispatch_ready_workflow_tasks()
+
+    def test_task_without_dependencies_is_dispatched(self):
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Implement feature",
+            description="Build it.",
+        )
+
+        self.assertEqual(self._dispatch(), 1)
+        task.refresh_from_db()
+        self.assertEqual(task.celery_task_id, f"workflow-task-{task.pk}")
+        self.assertTrue(task.prompt)
+        self.assertIn("Implement feature", task.prompt)
+
+    def test_task_waits_for_dependency_success(self):
+        other_agent = AgentProfile.objects.create(
+            slug="task-reviewer",
+            name="Task Reviewer",
+            initials="TR",
+            role="Reviewer",
+            is_hired=True,
+        )
+        dependency = create_workflow_task(
+            project=self.project, agent=self.agent, title="Foundation"
+        )
+        dependent = create_workflow_task(
+            project=self.project,
+            agent=other_agent,
+            title="On top",
+            dependencies=[dependency],
+        )
+
+        self.assertEqual(self._dispatch(), 1)
+        dependent.refresh_from_db()
+        self.assertEqual(dependent.celery_task_id, "")
+
+        dependency.status = WorkflowTask.Status.SUCCEEDED
+        dependency.save(update_fields=("status",))
+        self.assertEqual(self._dispatch(), 1)
+        dependent.refresh_from_db()
+        self.assertEqual(dependent.celery_task_id, f"workflow-task-{dependent.pk}")
+
+    def test_task_with_unhired_agent_is_marked_failed(self):
+        self.agent.is_hired = False
+        self.agent.save(update_fields=("is_hired",))
+        task = create_workflow_task(project=self.project, agent=self.agent, title="Doomed")
+
+        self.assertEqual(self._dispatch(), 0)
+        task.refresh_from_db()
+        self.assertEqual(task.status, WorkflowTask.Status.FAILED)
+        self.assertTrue(WorkflowEvent.objects.filter(task=task).exists())

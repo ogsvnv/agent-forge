@@ -10,10 +10,13 @@ from workflows.models import WorkflowEvent
 
 @shared_task(name="workflows.tasks.dispatch_project_workflows")
 def dispatch_project_workflows() -> int:
-    """Dispatch the next available employee steps for active project workflows."""
-    from workflows.orchestration import dispatch_ready_project_steps  # noqa: PLC0415
+    """Dispatch ready workflow tasks and the next available employee steps."""
+    from workflows.orchestration import (  # noqa: PLC0415
+        dispatch_ready_project_steps,
+        dispatch_ready_workflow_tasks,
+    )
 
-    return dispatch_ready_project_steps()
+    return dispatch_ready_project_steps() + dispatch_ready_workflow_tasks()
 
 
 @shared_task(name="workflows.tasks.consume_dsh_event")

@@ -361,9 +361,7 @@ def worker_cleanup_complete(request):
         or any(not isinstance(value, str) for value in raw_step_ids + raw_task_ids)
     ):
         return JsonResponse(
-            {
-                "detail": f"Каждый список должен содержать не более {MAX_CLEANUP_BATCH_SIZE} UUID."
-            },
+            {"detail": f"Каждый список должен содержать не более {MAX_CLEANUP_BATCH_SIZE} UUID."},
             status=400,
         )
 
