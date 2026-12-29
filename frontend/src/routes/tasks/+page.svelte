@@ -152,6 +152,9 @@
     loadError = "";
     try {
       await loadTaskOptions(projectId);
+      if (!availableEmployees.some((employee) => employee.id === executorId)) {
+        executorId = "";
+      }
       taskDialog?.showModal();
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки сотрудников.";
