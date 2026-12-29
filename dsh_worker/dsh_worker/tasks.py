@@ -28,7 +28,7 @@ if HEARTBEAT_INTERVAL_SECONDS <= 0:
     raise RuntimeError("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
 
 
-def _report_failure(
+def _report_failure(  # noqa: PLR0913
     step_id: str,
     worker_id: str,
     task_id: str,
