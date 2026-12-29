@@ -505,13 +505,18 @@ def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
 
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
 
-    with patch("dsh_worker.tasks.report_event") as report_event:
+    with (
+        patch("dsh_worker.tasks.report_event") as report_event,
+        patch("dsh_worker.tasks.report_prompt") as report_prompt,
+    ):
         result = tasks.execute_workflow_step(
             step_id=str(uuid.uuid4()),
             prompt="Проверь доступ к API и ответь OK.",
         )
 
     assert received["prompt"] == "Проверь доступ к API и ответь OK."
+    assert report_prompt.call_args.kwargs["prompt"] == "Проверь доступ к API и ответь OK."
+    assert report_prompt.call_args.kwargs["prompt_type"] == "task"
     assert result["result"] == "OK"
     event_types = [call.kwargs["event_type"] for call in report_event.call_args_list]
     assert event_types == ["dsh.started", "dsh.completed"]

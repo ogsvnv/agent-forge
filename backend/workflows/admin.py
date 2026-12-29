@@ -2,7 +2,7 @@
 
 from django.contrib import admin
 
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.models import DshPromptLog, WorkflowEvent, WorkflowRun, WorkflowStep
 
 
 class WorkflowStepInline(admin.TabularInline):
@@ -50,6 +50,34 @@ class WorkflowEventAdmin(admin.ModelAdmin):
         "message",
         "payload",
         "external_id",
+        "created_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DshPromptLog)
+class DshPromptLogAdmin(admin.ModelAdmin):
+    """Expose the exact prompts submitted to DSH for support and auditing."""
+
+    list_display = ("created_at", "step", "prompt_type", "session_id", "worker_id")
+    list_filter = ("prompt_type", "created_at")
+    search_fields = ("prompt", "step__title", "step__run__title", "session_id", "attempt_id")
+    readonly_fields = (
+        "id",
+        "step",
+        "session_id",
+        "attempt_id",
+        "worker_id",
+        "prompt_type",
+        "prompt",
         "created_at",
     )
 

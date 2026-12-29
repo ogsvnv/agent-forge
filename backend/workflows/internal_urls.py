@@ -8,6 +8,7 @@ from workflows.worker_api import (
     worker_event,
     worker_heartbeat,
     worker_project_credentials,
+    worker_prompt,
     worker_task_event,
     worker_task_heartbeat,
 )
@@ -15,6 +16,7 @@ from workflows.worker_api import (
 urlpatterns = [
     path("steps/<uuid:step_id>/events/", worker_event, name="dsh-worker-event"),
     path("steps/<uuid:step_id>/heartbeat/", worker_heartbeat, name="dsh-worker-heartbeat"),
+    path("steps/<uuid:step_id>/prompts/", worker_prompt, name="dsh-worker-prompt"),
     path("tasks/<uuid:task_id>/events/", worker_task_event, name="dsh-worker-task-event"),
     path(
         "tasks/<uuid:task_id>/heartbeat/",

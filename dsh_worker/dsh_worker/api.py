@@ -112,6 +112,29 @@ class WorkerApiClient:
             },
         )
 
+    def store_prompt(  # noqa: PLR0913
+        self,
+        *,
+        step_id: str,
+        worker_id: str,
+        session_id: str,
+        attempt_id: str,
+        prompt_type: str,
+        prompt: str,
+    ) -> dict:
+        """Persist the exact prompt before it is sent to the DSH SDK."""
+        return self._post(
+            f"steps/{step_id}/prompts/",
+            {
+                "schema_version": "1.0",
+                "worker_id": worker_id,
+                "session_id": session_id,
+                "attempt_id": attempt_id,
+                "prompt_type": prompt_type,
+                "prompt": prompt,
+            },
+        )
+
     def heartbeat(self, *, step_id: str, worker_id: str, kind: str = "step") -> dict:
         segment = "tasks" if kind == "task" else "steps"
         return self._post(

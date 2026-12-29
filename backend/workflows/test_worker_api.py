@@ -10,7 +10,13 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
+from workflows.models import (
+    DshPromptLog,
+    WorkflowEvent,
+    WorkflowRun,
+    WorkflowStep,
+    WorkflowTask,
+)
 
 
 @override_settings(DSH_WORKER_API_TOKEN="test-worker-token")
@@ -27,6 +33,7 @@ class DshWorkerApiTests(TestCase):
         self.worker_id = "dsh-worker-test:123:task-1"
         self.event_url = reverse("dsh-worker-event", args=(self.step.pk,))
         self.heartbeat_url = reverse("dsh-worker-heartbeat", args=(self.step.pk,))
+        self.prompt_url = reverse("dsh-worker-prompt", args=(self.step.pk,))
 
     def post(self, url, payload, token="test-worker-token"):
         headers = {}
@@ -351,6 +358,102 @@ class DshWorkerApiTests(TestCase):
             token="wrong",
         )
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+    def test_prompt_is_saved_exactly_and_duplicate_requests_are_idempotent(self):
+        started = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-prompt",
+                "payload": {"session_id": "session-prompt"},
+            },
+        )
+        self.assertEqual(started.status_code, HTTPStatus.OK)
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": self.worker_id,
+            "session_id": "session-prompt",
+            "attempt_id": "attempt-prompt-1",
+            "prompt_type": "task",
+            "prompt": "Проверь проект.\nСохрани точные пробелы и переносы строк.",
+        }
+
+        first = self.post(self.prompt_url, payload)
+        second = self.post(self.prompt_url, payload)
+
+        self.assertEqual(first.status_code, HTTPStatus.OK)
+        self.assertTrue(first.json()["created"])
+        self.assertEqual(second.status_code, HTTPStatus.OK)
+        self.assertFalse(second.json()["created"])
+        self.assertEqual(first.json()["prompt_id"], second.json()["prompt_id"])
+        self.assertEqual(DshPromptLog.objects.count(), 1)
+        prompt_log = DshPromptLog.objects.get()
+        self.assertEqual(prompt_log.step, self.step)
+        self.assertEqual(prompt_log.prompt, payload["prompt"])
+        self.assertEqual(prompt_log.prompt_type, DshPromptLog.PromptType.TASK)
+        self.assertEqual(prompt_log.session_id, "session-prompt")
+        self.assertEqual(prompt_log.attempt_id, "attempt-prompt-1")
+
+    def test_prompt_log_rejects_stale_worker_and_wrong_session(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-prompt-owner",
+                "payload": {"session_id": "session-prompt-owner"},
+            },
+        )
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": "stale-worker",
+            "session_id": "session-prompt-owner",
+            "attempt_id": "attempt-prompt-stale",
+            "prompt_type": "task",
+            "prompt": "Не должен сохраниться.",
+        }
+        stale = self.post(self.prompt_url, payload)
+        wrong_session = self.post(
+            self.prompt_url,
+            {**payload, "worker_id": self.worker_id, "session_id": "wrong-session"},
+        )
+
+        self.assertEqual(stale.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(wrong_session.status_code, HTTPStatus.CONFLICT)
+        self.assertEqual(DshPromptLog.objects.count(), 0)
+
+    def test_prompt_log_validates_payload_and_worker_authentication(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-prompt-validation",
+                "payload": {"session_id": "session-validation"},
+            },
+        )
+        payload = {
+            "schema_version": "1.0",
+            "worker_id": self.worker_id,
+            "session_id": "session-validation",
+            "attempt_id": "attempt-invalid",
+            "prompt_type": "unknown",
+            "prompt": "Implement the task.",
+        }
+        invalid = self.post(self.prompt_url, payload)
+        unauthorized = self.post(
+            self.prompt_url,
+            {**payload, "prompt_type": "task"},
+            token="wrong",
+        )
+
+        self.assertEqual(invalid.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(unauthorized.status_code, HTTPStatus.UNAUTHORIZED)
+        self.assertEqual(DshPromptLog.objects.count(), 0)
 
 
 @override_settings(DSH_WORKER_API_TOKEN="test-worker-token")

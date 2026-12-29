@@ -20,12 +20,14 @@ from workflows.events import (
     record_workflow_event,
     record_workflow_task_event,
 )
-from workflows.models import WorkflowEvent, WorkflowStep, WorkflowTask
+from workflows.models import DshPromptLog, WorkflowEvent, WorkflowStep, WorkflowTask
 
 MAX_REQUEST_BYTES = 1_048_576
 MAX_WORKER_ID_LENGTH = 120
 MAX_EVENT_MESSAGE_LENGTH = 2000
 MAX_EVENT_ID_LENGTH = 255
+MAX_SESSION_ID_LENGTH = 255
+MAX_ATTEMPT_ID_LENGTH = 64
 MAX_CLEANUP_BATCH_SIZE = 100
 SUPPORTED_EVENT_TYPES = frozenset(
     {
@@ -153,6 +155,88 @@ def worker_event(request, step_id):  # noqa: PLR0911
             "schema_version": "1.0",
             "event_id": str(event.pk),
             "step_status": step_status,
+        }
+    )
+
+
+@csrf_exempt
+@require_POST
+@dsh_worker_required
+def worker_prompt(request, step_id):  # noqa: PLR0911
+    """Persist the exact prompt before the worker submits it to DSH."""
+    payload, error = _read_json(request)
+    if error:
+        return error
+
+    worker_id = _validate_worker_id(payload)
+    session_id = payload.get("session_id")
+    attempt_id = payload.get("attempt_id")
+    prompt_type = payload.get("prompt_type")
+    prompt = payload.get("prompt")
+    if worker_id is None:
+        return JsonResponse({"detail": "Поле worker_id обязательно."}, status=400)
+    if (
+        not isinstance(session_id, str)
+        or not session_id.strip()
+        or len(session_id) > MAX_SESSION_ID_LENGTH
+    ):
+        return JsonResponse({"detail": "Некорректное поле session_id."}, status=400)
+    if (
+        not isinstance(attempt_id, str)
+        or not attempt_id.strip()
+        or len(attempt_id) > MAX_ATTEMPT_ID_LENGTH
+    ):
+        return JsonResponse({"detail": "Некорректное поле attempt_id."}, status=400)
+    if prompt_type not in DshPromptLog.PromptType.values:
+        return JsonResponse({"detail": "Некорректное поле prompt_type."}, status=400)
+    if not isinstance(prompt, str) or not prompt.strip():
+        return JsonResponse({"detail": "Поле prompt обязательно."}, status=400)
+
+    with transaction.atomic():
+        step = WorkflowStep.objects.select_for_update().filter(pk=step_id).first()
+        if step is None:
+            return JsonResponse({"detail": "Этап workflow не найден."}, status=404)
+        active_statuses = (
+            WorkflowStep.Status.RUNNING,
+            WorkflowStep.Status.REVIEW,
+            WorkflowStep.Status.WAITING,
+        )
+        if (
+            step.worker_id != worker_id
+            or step.status not in active_statuses
+            or step.dsh_session_id != session_id
+        ):
+            return JsonResponse(
+                {"detail": "Worker больше не владеет этой DSH-сессией.", "code": "lease_lost"},
+                status=409,
+            )
+
+        prompt_log, created = DshPromptLog.objects.get_or_create(
+            step=step,
+            attempt_id=attempt_id,
+            defaults={
+                "session_id": session_id,
+                "worker_id": worker_id,
+                "prompt_type": prompt_type,
+                "prompt": prompt,
+            },
+        )
+        if not created and (
+            prompt_log.session_id != session_id
+            or prompt_log.worker_id != worker_id
+            or prompt_log.prompt_type != prompt_type
+            or prompt_log.prompt != prompt
+        ):
+            return JsonResponse(
+                {"detail": "attempt_id уже использован для другого промпта."},
+                status=409,
+            )
+
+    return JsonResponse(
+        {
+            "schema_version": "1.0",
+            "prompt_id": str(prompt_log.pk),
+            "created": created,
         }
     )
 
