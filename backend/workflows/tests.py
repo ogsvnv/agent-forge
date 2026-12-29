@@ -142,12 +142,6 @@ class OfficeApiTests(TestCase):
         first_project.team_members.set([shared, first_only])
         second_project.team_members.set([shared])
 
-        first_step = WorkflowStep.objects.create(
-            run=first_project.workflow_run,
-            agent=shared,
-            key="first-project-step",
-            title="Работа первого проекта",
-        )
         second_step = WorkflowStep.objects.create(
             run=second_project.workflow_run,
             agent=shared,
@@ -155,18 +149,24 @@ class OfficeApiTests(TestCase):
             title="Работа второго проекта",
         )
         record_workflow_event(
+            step_id=second_step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Сообщение второго проекта.",
+            external_id="office-project-two-message",
+        )
+        first_step = WorkflowStep.objects.create(
+            run=first_project.workflow_run,
+            agent=shared,
+            key="first-project-step",
+            title="Работа первого проекта",
+        )
+        record_workflow_event(
             step_id=first_step.pk,
             source=WorkflowEvent.Source.DSH,
             event_type="dsh.message",
             message="Сообщение первого проекта.",
             external_id="office-project-one-message",
-        )
-        record_workflow_event(
-            step_id=second_step.pk,
-            source=WorkflowEvent.Source.DSH,
-            event_type="dsh.message",
-            message="Сообщение второго проекта.",
-            external_id="office-project-two-message",
         )
 
         first_response = self.client.get(

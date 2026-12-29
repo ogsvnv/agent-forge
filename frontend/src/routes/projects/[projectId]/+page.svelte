@@ -51,7 +51,7 @@
   const projectId = $derived(page.params.projectId ?? "");
   const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
   const projectAgents = $derived(
-    hiredAgents.filter((agent) => selectedTeamMemberIds.includes(agent.id))
+    hiredAgents.filter((agent) => project?.team_members.some((member) => member.id === agent.id))
   );
 
   async function loadProject(id: string): Promise<void> {

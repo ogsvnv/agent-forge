@@ -206,8 +206,8 @@
     <div class="workflow-note field-wide">
       <span class="note-icon">✓</span>
       <div>
-        <strong>Project Manager автоматически начнёт работу</strong>
-        <p>После создания запустится последовательная работа Project Manager, Architect, Developer, Reviewer, QA Engineer и Release Manager.</p>
+        <strong>Проект будет передан в workflow</strong>
+        <p>Для запуска этапов в команду нужно включить сотрудников с соответствующими должностями. Если нужной должности нет, workflow будет ожидать назначения сотрудника.</p>
       </div>
     </div>
 
