@@ -16,6 +16,8 @@ services:
 
   redis:
     image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
     networks:
       - default
       - dsh
@@ -32,6 +34,8 @@ services:
   backend:
     build:
       context: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
     env_file: .env
     environment:
       DATABASE_HOST: db
@@ -90,8 +94,8 @@ services:
     build:
       context: ./dsh_worker
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/1
-      DSH_WORKER_API_URL: http://backend:8000/api/internal/v1/worker/
+      CELERY_BROKER_URL: redis://127.0.0.1:6379/1
+      DSH_WORKER_API_URL: http://127.0.0.1:8000/api/internal/v1/worker/
       DSH_WORKER_API_TOKEN: ${DSH_WORKER_API_TOKEN:-}
       DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS:-20}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
@@ -122,8 +126,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    networks:
-      - dsh
+    network_mode: host
     init: true
     read_only: true
     tmpfs:
