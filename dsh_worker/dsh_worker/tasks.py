@@ -74,6 +74,20 @@ SUPPORTED_DSH_PERMISSION_MODES = frozenset({"read-only", "workspace-write", "dan
 EXECUTION_STATUSES = frozenset({"running", "completed"})
 
 
+def _get_dsh_max_tokens() -> int:
+    """Return the default DSH max_tokens, capped below the inference context."""
+    raw = os.getenv("DSH_MAX_TOKENS", "65536")
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid DSH_MAX_TOKENS=%r, using 65536", raw)
+        return 65536
+    if value <= 0:
+        logger.warning("Invalid DSH_MAX_TOKENS=%r, using 65536", raw)
+        return 65536
+    return value
+
+
 def _get_dsh_permission_mode() -> str:
     """Return and export the configured permission preset for the DSH runtime."""
     permission_mode = os.getenv("DSH_PERMISSION_MODE", "danger-full-access").strip()
@@ -148,28 +162,38 @@ def _run_dsh(  # noqa: PLR0913
         harness_options["base_url"] = effective_base_url
     if api_key:
         harness_options["api_key"] = api_key
-    if max_tokens is not None:
-        harness_options["max_tokens"] = max_tokens
+    harness_options["max_tokens"] = max_tokens if max_tokens is not None else _get_dsh_max_tokens()
     if reasoning_effort:
         harness_options["reasoning_effort"] = reasoning_effort
 
     permission_mode = _get_dsh_permission_mode()
     with DeepSeekHarness(**harness_options) as harness:
         if resume:
-            session = harness.resume_session(
-                session_id,
-                {"permission_mode": permission_mode},
-            )
-            result = session.run(
-                "Continue the original task from the saved session. Inspect the current workspace "
-                "and complete only the remaining work. Do not repeat completed actions."
-            )
+            try:
+                session = harness.resume_session(
+                    session_id,
+                    {"permission_mode": permission_mode},
+                )
+            except Exception as exc:  # noqa: BLE001 - fall back to a fresh run
+                if "not found" not in str(exc).lower():
+                    raise
+                logger.warning(
+                    "DSH session %s not found for resume, starting a fresh run", session_id
+                )
+                result = harness.run(prompt, session_id=session_id)
+            else:
+                result = session.run(
+                    "Continue the original task from the saved session. Inspect the current workspace "
+                    "and complete only the remaining work. Do not repeat completed actions."
+                )
         else:
             result = harness.run(prompt, session_id=session_id)
 
     if result.finish_reason != "completed":
         reason = result.finish_reason or "missing finish reason"
-        raise RuntimeError(f"DSH did not complete the task (finish_reason={reason})")
+        diagnostic = (result.final_response or "").strip()[:500]
+        detail = f": {diagnostic}" if diagnostic else ""
+        raise RuntimeError(f"DSH did not complete the task (finish_reason={reason}){detail}")
     return result.final_response or ""
 
 
