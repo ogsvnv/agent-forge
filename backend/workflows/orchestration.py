@@ -528,9 +528,7 @@ def _has_dsh_capacity(step_id: str, project_id: str | None = None) -> bool:
             step_id,
         )
         return False
-    if project_id and not _has_project_workspace_capacity(step_id, project_id):
-        return False
-    return True
+    return not (project_id and not _has_project_workspace_capacity(step_id, project_id))
 
 
 def _has_project_workspace_capacity(step_id: str, project_id: str) -> bool:
@@ -563,8 +561,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             )
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
-            project = step.run.project
-            task = step.task
+            project, task = step.run.project, step.task
             if project is None and task is None:
                 return False
             workspace_project = project or (task.project if task is not None else None)
