@@ -219,9 +219,9 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = dict(payload or {})
     with transaction.atomic():
-        step_query = WorkflowStep.objects.select_for_update().select_related(
-            "agent", "run", "task"
-        )
+        step_query = WorkflowStep.objects.select_for_update(
+            of=("self", "agent", "run")
+        ).select_related("agent", "run", "task")
         step = step_query.get(pk=step_id)
 
         if external_id:
@@ -265,14 +265,20 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                         validate_base_branch,
                     )
 
-                    normalize_github_repository_url(repository_url)
+                    normalized_repository_url = normalize_github_repository_url(repository_url)
                     validate_base_branch(default_branch)
                     project = Project.objects.select_for_update().get(pk=project_id)
                     update_fields = []
-                    if not project.repository_url:
+                    repository_matches = not project.repository_url
+                    if project.repository_url:
+                        repository_matches = (
+                            normalize_github_repository_url(project.repository_url)
+                            == normalized_repository_url
+                        )
+                    else:
                         project.repository_url = repository_url
                         update_fields.append("repository_url")
-                    if project.default_branch != default_branch:
+                    if repository_matches and project.default_branch != default_branch:
                         project.default_branch = default_branch
                         update_fields.append("default_branch")
                     if update_fields:

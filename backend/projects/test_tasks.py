@@ -338,6 +338,37 @@ class ProjectTaskApiTests(TestCase):
         )
         self.assertEqual(project.default_branch, "main")
 
+    def test_task_cannot_replace_registered_project_repository_metadata(self):
+        project = Project.objects.create(
+            name="Существующий проект",
+            repository_url="https://github.com/ogsvnv/original-project",
+            default_branch="develop",
+        )
+        response = self._create_task(project_id=str(project.pk))
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        step = ProjectTask.objects.get().workflow_step
+
+        result = (
+            "<!-- AGENT_FORGE_RESULT: "
+            '{"repository_url": "https://github.com/ogsvnv/other-project", '
+            '"default_branch": "main"} -->'
+        )
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Задание завершено.",
+            payload={"result": result},
+            external_id="regular-task-reported-different-repository",
+        )
+
+        project.refresh_from_db()
+        self.assertEqual(
+            project.repository_url,
+            "https://github.com/ogsvnv/original-project",
+        )
+        self.assertEqual(project.default_branch, "develop")
+
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)
 
