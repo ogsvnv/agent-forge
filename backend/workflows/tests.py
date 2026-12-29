@@ -198,6 +198,48 @@ class OfficeApiTests(TestCase):
             ["Сообщение второго проекта."],
         )
 
+    def test_office_reflects_active_workflow_task_for_the_selected_project(self):
+        agent = self._hire_employee("office-workflow-task", "developer")
+        project = Project.objects.create(name="Проект с WorkflowTask")
+        other_project = Project.objects.create(name="Другой проект")
+        project.team_members.add(agent)
+        other_project.team_members.add(agent)
+        WorkflowTask.objects.create(
+            project=project,
+            agent=agent,
+            title="Реализовать функцию",
+            last_message="Выполняется реализация.",
+            status=WorkflowTask.Status.RUNNING,
+        )
+
+        response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(project.pk)},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        developer = next(
+            item for item in response.json()["agents"] if item["id"] == agent.slug
+        )
+        self.assertEqual(developer["state"], "working")
+        self.assertEqual(developer["status"], "В работе")
+        self.assertEqual(developer["task"], "Выполняется реализация.")
+        self.assertEqual(response.json()["counts"]["working"], 1)
+
+        other_response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(other_project.pk)},
+        )
+        other_developer = next(
+            item for item in other_response.json()["agents"] if item["id"] == agent.slug
+        )
+        self.assertEqual(other_developer["state"], "working")
+        self.assertEqual(other_developer["status"], "Занят другой задачей")
+        self.assertEqual(
+            other_developer["task"],
+            "Сотрудник выполняет задачу вне выбранного проекта.",
+        )
+
     def test_office_defaults_to_the_most_recent_project(self):
         Project.objects.create(name="Старый проект")
         newest = Project.objects.create(name="Новый проект")
