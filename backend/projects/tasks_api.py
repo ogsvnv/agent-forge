@@ -118,6 +118,8 @@ def _resolve_assignment(position_value, executor_value, *, project=None, allow_v
         is_hired=True,
         is_active=True,
     )
+    if project is not None:
+        executor_query = executor_query.filter(projects=project)
     if not allow_vacation:
         executor_query = executor_query.filter(is_on_vacation=False)
     executor = executor_query.first()

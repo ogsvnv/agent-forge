@@ -9,9 +9,9 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods
-from projects.models import Project
-
 from workflows.orchestration import normalize_github_repository_url
+
+from projects.models import Project
 
 
 MAX_TEAM_MEMBERS = 100
