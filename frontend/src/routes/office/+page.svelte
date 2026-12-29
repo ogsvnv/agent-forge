@@ -542,7 +542,7 @@
   }
   @media (max-width: 900px) {
     .office-layout { grid-template-columns: 1fr; }
-    .office-side { grid-template-columns: 1.2fr 1fr; align-items: start; }
+    .office-side { grid-template-columns: 1fr; align-items: start; }
     .floor-svg { min-width: 720px; }
   }
   @media (max-width: 640px) {
