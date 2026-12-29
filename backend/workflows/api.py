@@ -6,7 +6,6 @@ from django.db.models import Prefetch, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET
-
 from projects.models import Project
 from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
 from workflows.models import WorkflowEvent, WorkflowStep
