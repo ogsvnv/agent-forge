@@ -9,36 +9,65 @@ from django.views.decorators.http import require_GET
 from projects.models import Project
 
 from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
-from workflows.models import WorkflowEvent, WorkflowStep
+from workflows.models import WorkflowEvent, WorkflowStep, WorkflowTask
 
 
 def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dict:
     step = agent.active_steps[0] if agent.active_steps else None
-    if step is None:
-        if agent.is_on_vacation:
-            state, status, task = "idle", "В отпуске", "Новые задания не назначаются."
-        else:
-            state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
-    elif step.status == WorkflowStep.Status.REVIEW:
-        state, status = "review", "На ревью"
-        task = step.last_message or step.title
-    elif step.status == WorkflowStep.Status.WAITING:
-        state, status = "idle", "Ожидает подтверждения"
-        task = step.last_message or step.title
-    else:
-        state = "working"
-        status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
-        task = step.last_message or step.title
+    workflow_task = (
+        agent.active_workflow_tasks[0] if agent.active_workflow_tasks else None
+    )
+    use_workflow_task = workflow_task is not None and (
+        step is None or workflow_task.updated_at > step.updated_at
+    )
 
-    if project is not None and step is not None:
-        step_project_id = step.run.project_id or (
+    if use_workflow_task:
+        if workflow_task.status == WorkflowTask.Status.REVIEW:
+            state, status = "review", "На ревью"
+        elif workflow_task.status == WorkflowTask.Status.WAITING:
+            state, status = "idle", "Ожидает подтверждения"
+        else:
+            state = "working"
+            status = (
+                "В очереди"
+                if workflow_task.status == WorkflowTask.Status.QUEUED
+                else "В работе"
+            )
+        task = workflow_task.last_message or workflow_task.title
+        current_project_id = workflow_task.project_id
+        run_id = workflow_task.run_id
+        step_id = None
+    elif step is not None:
+        if step.status == WorkflowStep.Status.REVIEW:
+            state, status = "review", "На ревью"
+        elif step.status == WorkflowStep.Status.WAITING:
+            state, status = "idle", "Ожидает подтверждения"
+        else:
+            state = "working"
+            status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
+        task = step.last_message or step.title
+        current_project_id = step.run.project_id or (
             step.task.project_id if step.task_id else None
         )
-        if step_project_id != project.pk:
-            status = "Занят другой задачей"
-            task = "Сотрудник выполняет задачу вне выбранного проекта."
+        run_id = step.run_id
+        step_id = step.pk
+    elif agent.is_on_vacation:
+        state, status, task = "idle", "В отпуске", "Новые задания не назначаются."
+        current_project_id = None
+        run_id = None
+        step_id = None
+    else:
+        state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
+        current_project_id = None
+        run_id = None
+        step_id = None
 
-    if agent.is_on_vacation and step is not None:
+    has_active_assignment = step is not None or workflow_task is not None
+    if project is not None and has_active_assignment and current_project_id != project.pk:
+        status = "Занят другой задачей"
+        task = "Сотрудник выполняет задачу вне выбранного проекта."
+
+    if agent.is_on_vacation and has_active_assignment:
         status = "Завершает задачу перед отпуском"
 
     avatar_url = agent.avatar.url if agent.avatar else agent.avatar_url
@@ -54,8 +83,9 @@ def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dic
         "state": state,
         "status": status,
         "task": task,
-        "run_id": str(step.run_id) if step else None,
-        "step_id": str(step.pk) if step else None,
+        "run_id": str(run_id) if run_id else None,
+        "step_id": str(step_id) if step_id else None,
+        "workflow_task_id": str(workflow_task.pk) if use_workflow_task else None,
     }
 
 
@@ -75,6 +105,10 @@ def office_summary(request):
         .select_related("run", "task")
         .order_by("-updated_at", "-created_at")
     )
+    active_workflow_tasks = (
+        WorkflowTask.objects.filter(status__in=ACTIVE_STEP_STATUSES)
+        .order_by("-updated_at", "-created_at")
+    )
     if project is not None:
         profiles = project.team_members.filter(is_active=True, is_hired=True)
     else:
@@ -83,7 +117,14 @@ def office_summary(request):
         )
     profiles = (
         profiles.select_related("position")
-        .prefetch_related(Prefetch("steps", queryset=active_steps, to_attr="active_steps"))
+        .prefetch_related(
+            Prefetch("steps", queryset=active_steps, to_attr="active_steps"),
+            Prefetch(
+                "workflow_tasks",
+                queryset=active_workflow_tasks,
+                to_attr="active_workflow_tasks",
+            ),
+        )
         .order_by("sort_order", "name")
     )
     agents = [_serialize_agent(agent, project) for agent in profiles]
