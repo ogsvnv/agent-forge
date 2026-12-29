@@ -38,6 +38,7 @@ class WorkflowTaskApiTests(TestCase):
             is_hired=True,
         )
         self.project = Project.objects.create(name="Workflow tasks project")
+        self.project.team_members.set([self.agent, self.other_agent])
         self.list_url = reverse("project-workflow-tasks", args=(self.project.pk,))
 
     def post(self, url, payload):
@@ -72,6 +73,22 @@ class WorkflowTaskApiTests(TestCase):
         self.assertEqual(payload["status"], WorkflowTask.Status.QUEUED)
         self.assertEqual(payload["agent"]["id"], "workflow-developer")
         self.assertEqual(payload["dependencies"], [])
+
+    def test_create_rejects_employee_outside_project_team(self):
+        outsider = AgentProfile.objects.create(
+            slug="workflow-outsider",
+            name="Внешний сотрудник",
+            initials="ВС",
+            role="QA",
+            is_hired=True,
+        )
+        response = self.post(
+            self.list_url,
+            {"title": "Outsider task", "agent_id": outsider.slug},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(WorkflowTask.objects.filter(title="Outsider task").exists())
 
     def test_create_requires_agent_and_title(self):
         response = self.post(self.list_url, {"agent_id": "workflow-developer"})

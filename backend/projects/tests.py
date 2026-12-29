@@ -153,6 +153,91 @@ class ProjectApiTests(TestCase):
         self.assertTrue(AgentProfile.objects.filter(slug="project-manager").exists())
 
 
+
+
+    def test_project_creation_assigns_only_selected_team_members(self):
+        developer = AgentProfile.objects.create(
+            slug="project-team-developer",
+            name="Разработчик проекта",
+            initials="РП",
+            role="Developer",
+            is_hired=True,
+        )
+        reviewer = AgentProfile.objects.create(
+            slug="project-team-reviewer",
+            name="Ревьюер проекта",
+            initials="РВ",
+            role="Reviewer",
+            is_hired=True,
+        )
+
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "name": "Project with custom team",
+                "team_member_ids": [developer.slug],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        self.assertEqual(
+            list(project.team_members.values_list("slug", flat=True)),
+            [developer.slug],
+        )
+        self.assertEqual(
+            response.json()["project"]["team_members"],
+            [{"id": developer.slug, "name": developer.name, "role": developer.role}],
+        )
+        self.assertFalse(project.team_members.filter(pk=reviewer.pk).exists())
+
+    def test_project_creation_rejects_unknown_team_members(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"name": "Invalid team", "team_member_ids": ["unknown-employee"]},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.filter(name="Invalid team").exists())
+
+    def test_project_detail_replaces_team_members(self):
+        first = AgentProfile.objects.create(
+            slug="first-project-employee",
+            name="Первый сотрудник",
+            initials="ПС",
+            role="Developer",
+            is_hired=True,
+        )
+        second = AgentProfile.objects.create(
+            slug="second-project-employee",
+            name="Второй сотрудник",
+            initials="ВС",
+            role="Reviewer",
+            is_hired=True,
+        )
+        project = Project.objects.create(name="Team update project")
+        project.team_members.add(first)
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={"team_member_ids": [second.slug]},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        project.refresh_from_db()
+        self.assertEqual(
+            list(project.team_members.values_list("slug", flat=True)),
+            [second.slug],
+        )
+        self.assertEqual(
+            [agent["id"] for agent in response.json()["project"]["team_members"]],
+            [second.slug],
+        )
+
+
 class ProjectApiAuthenticationTests(TestCase):
     """Ensure project data is not exposed to anonymous browser sessions."""
 
