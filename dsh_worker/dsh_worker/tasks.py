@@ -190,6 +190,11 @@ def _optional_positive_int(name: str) -> int | None:
     return value
 
 
+def _yaml_quote(value: str) -> str:
+    """Quote a YAML string without relying on YAML-specific escaping rules."""
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _prepare_openai_compat_patch(
     dsh_home: Path,
     profile: str,
@@ -208,9 +213,7 @@ def _prepare_openai_compat_patch(
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", provider_id):
         raise RuntimeError("OpenAI-compatible provider ID must use lowercase letters and hyphens")
 
-    api_key_env = os.getenv("DSH_PROVIDER_API_KEY_ENV", "OPENAI_COMPAT_API_KEY").strip()
-    if api_key_env and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
-        raise RuntimeError("DSH_PROVIDER_API_KEY_ENV must be a valid environment variable name")
+    api_key_env = "OPENAI_COMPAT_API_KEY" if os.getenv("OPENAI_COMPAT_API_KEY", "").strip() else ""
 
     max_tokens_field = os.getenv(
         "DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens"
@@ -229,27 +232,26 @@ def _prepare_openai_compat_patch(
     if context_window is not None:
         model_config["contextWindow"] = context_window
 
+    dsh_home.mkdir(parents=True, exist_ok=True)
     _ensure_openai_compat_plugin(dsh_home, profile)
-
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
     lines = [
         "- insert:",
         "    - id: agent-forge-openai-compatible-provider",
         "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
         "      config:",
-        f"        provider: {quote(provider_id)}",
+        f"        provider: {_yaml_quote(provider_id)}",
         "        displayName: 'OpenAI Compatible'",
-        f"        api: {quote(DSH_OPENAI_COMPAT_PROTOCOL)}",
-        f"        baseURL: {quote(effective_base_url)}",
+        f"        api: {_yaml_quote(DSH_OPENAI_COMPAT_PROTOCOL)}",
+        f"        baseURL: {_yaml_quote(effective_base_url)}",
     ]
     if api_key_env:
-        lines.append(f"        apiKeyEnv: {quote(api_key_env)}")
+        lines.append(f"        apiKeyEnv: {_yaml_quote(api_key_env)}")
     lines.extend(
         [
             "        compat:",
-            f"          maxTokensField: {quote(max_tokens_field)}",
+            f"          maxTokensField: {_yaml_quote(max_tokens_field)}",
             "        models:",
-            f"          - id: {quote(model_config['id'])}",
+            f"          - id: {_yaml_quote(model_config['id'])}",
             f"            maxTokens: {model_config['maxTokens']}",
         ]
     )
