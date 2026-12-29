@@ -126,6 +126,7 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0)
 
     dsh_home = tmp_path / "dsh-home"
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     monkeypatch.setenv("DSH_API_PROTOCOL", "openai-completions")
     monkeypatch.setenv("DSH_OPENAI_COMPAT_PROVIDER", "my-gateway")
     monkeypatch.setenv("DSH_PROVIDER_BASE_URL", "https://gateway.example/v1")
@@ -156,8 +157,9 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     assert harness_options["max_tokens"] == OPENAI_COMPAT_MAX_TOKENS
     assert "base_url" not in harness_options
     assert "api_key" not in harness_options
-    assert len(install_calls) == 1
-    command, install_options = install_calls[0]
+    plugin_calls = [call for call in install_calls if call[0][:2] == ["dsh", "plugin"]]
+    assert len(plugin_calls) == 1
+    command, install_options = plugin_calls[0]
     assert command == [
         "dsh",
         "plugin",
@@ -190,7 +192,8 @@ def test_openai_completions_installs_adapter_only_once(tmp_path, monkeypatch):
     tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
     tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
 
-    assert len(calls) == 1
+    plugin_calls = [call for call in calls if call[0][:2] == ["dsh", "plugin"]]
+    assert len(plugin_calls) == 1
 
 
 @pytest.mark.parametrize(

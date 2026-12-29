@@ -156,6 +156,16 @@ def _ensure_openai_compat_plugin(dsh_home: Path, profile: str) -> None:
 
     environment = os.environ.copy()
     environment["DSH_HOME"] = str(dsh_home)
+    # The DSH profile is itself a pnpm workspace root, and pnpm refuses to
+    # add dependencies to the workspace root without this setting.
+    subprocess.run(
+        ["pnpm", "config", "set", "ignore-workspace-root-check", "true", "--location", "global"],
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     try:
         subprocess.run(
             ["dsh", "plugin", "--profile", profile, "add", OPENAI_COMPAT_PLUGIN],
