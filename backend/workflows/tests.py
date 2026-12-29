@@ -131,9 +131,6 @@ class OfficeApiTests(TestCase):
         self.assertEqual(message["source"], WorkflowEvent.Source.DSH)
         self.assertEqual(message["source_label"], "DSH")
 
-
-
-
     def test_office_lists_only_selected_project_team_and_events(self):
         shared = self._hire_employee("shared-project-employee", "architect")
         first_only = self._hire_employee("first-project-employee", "developer")

@@ -110,7 +110,13 @@ def office_summary(request):
         "task__project",
         "task__run",
     )[:50]:
-        agent = event.step.agent if event.step_id else event.task.agent if event.task_id else None
+        agent = (
+            event.step.agent
+            if event.step_id
+            else event.task.agent
+            if event.task_id
+            else None
+        )
         if agent is None:
             continue
         run_title = (
