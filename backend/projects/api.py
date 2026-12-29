@@ -20,9 +20,7 @@ def _resolve_team_members(raw: object, *, default_all: bool = False):
     """Validate project team slugs and return hired, active employee profiles."""
     if raw is None and default_all:
         return list(AgentProfile.objects.filter(is_hired=True, is_active=True)), None
-    if not isinstance(raw, list) or not all(
-        isinstance(slug, str) and slug.strip() for slug in raw
-    ):
+    if not isinstance(raw, list) or not all(isinstance(slug, str) and slug.strip() for slug in raw):
         return None, "Поле team_member_ids должно быть списком идентификаторов сотрудников."
     slugs = list(dict.fromkeys(slug.strip() for slug in raw))
     if len(slugs) > MAX_TEAM_MEMBERS:
@@ -50,8 +48,7 @@ def _serialize_project(project: Project) -> dict:
         "repository_url": project.repository_url,
         "default_branch": project.default_branch,
         "team_members": [
-            {"id": agent.slug, "name": agent.name, "role": agent.role}
-            for agent in team_members
+            {"id": agent.slug, "name": agent.name, "role": agent.role} for agent in team_members
         ],
         "status": project.status,
         "status_label": project.get_status_display(),
