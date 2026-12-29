@@ -142,9 +142,9 @@ def _write_state(state_file: Path, state: dict[str, Any]) -> None:
             os.unlink(temporary_path)
 
 
-def _has_saved_dsh_data(dsh_home: Path) -> bool:
-    """Return whether a DSH home contains data that must not be overwritten."""
-    return dsh_home.exists() and any(dsh_home.iterdir())
+def _has_saved_data(path: Path) -> bool:
+    """Return whether a path contains data that must not be overwritten."""
+    return path.exists() and any(path.iterdir())
 
 
 def _ensure_openai_compat_plugin(dsh_home: Path, profile: str) -> None:
@@ -406,7 +406,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     reasoning_effort: str | None = None,
     project_id: str | None = None,
 ) -> dict[str, str]:
-    """Run DSH in a persistent project workspace or an isolated task workspace."""
+    """Run DSH in a workspace isolated to this DSH session."""
     step_uuid = uuid.UUID(step_id)
     project_uuid = uuid.UUID(project_id) if project_id else None
     task_id = str(self.request.id or uuid.uuid4())
@@ -418,17 +418,23 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
-    workspace = (
+    state_file = workspace_root / ".state" / f"{step_uuid}.json"
+    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(step_uuid)
+    session_id = f"workflow-step-{step_uuid}"
+    session_workspace = workspace_root / "sessions" / str(step_uuid)
+    legacy_workspace = (
         workspace_root / "projects" / str(project_uuid)
         if project_uuid
         else workspace_root / str(step_uuid)
     )
-    state_file = workspace_root / ".state" / f"{step_uuid}.json"
-    dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(step_uuid)
-    session_id = f"workflow-step-{step_uuid}"
+    # Resume in-flight sessions created before workspaces became session-scoped.
+    preserve_legacy_workspace = (
+        state_file.exists() and legacy_workspace.is_dir() and not session_workspace.exists()
+    )
+    workspace = legacy_workspace if preserve_legacy_workspace else session_workspace
     lock_path = (
         workspace_root / f".project-{project_uuid}.lock"
-        if project_uuid
+        if preserve_legacy_workspace and project_uuid
         else workspace_root / f".{step_uuid}.lock"
     )
 
@@ -463,10 +469,15 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             state = _read_state(state_file)
             if state.get("session_id") not in (None, session_id):
                 raise RuntimeError("Recovery state references a different DSH session")
-            if state["status"] == "new" and _has_saved_dsh_data(dsh_home):
-                raise RuntimeError(
-                    "DSH_HOME contains session data but the workspace recovery state is missing"
-                )
+            if state["status"] == "new":
+                if _has_saved_data(workspace):
+                    raise RuntimeError(
+                        "Session workspace contains data but its recovery state is missing"
+                    )
+                if _has_saved_data(dsh_home):
+                    raise RuntimeError(
+                        "DSH_HOME contains session data but the workspace recovery state is missing"
+                    )
 
             dsh_home.mkdir(parents=True, exist_ok=True)
             if state["status"] == "completed":
@@ -582,7 +593,8 @@ def cleanup_workspaces() -> int:
             logger.warning("Ignoring invalid workspace cleanup ID: %r", step_id)
             continue
 
-        workspace = workspace_root / str(step_uuid)
+        workspace = workspace_root / "sessions" / str(step_uuid)
+        legacy_task_workspace = workspace_root / str(step_uuid)
         dsh_home = dsh_home_root / str(step_uuid)
         state_file = state_root / f"{step_uuid}.json"
         lock_path = workspace_root / f".{step_uuid}.lock"
@@ -595,7 +607,8 @@ def cleanup_workspaces() -> int:
                     logger.info("Skipping locked DSH workspace %s", step_uuid)
                     continue
 
-                _remove_workspace_path(workspace, workspace_root)
+                _remove_workspace_path(workspace, workspace_root / "sessions")
+                _remove_workspace_path(legacy_task_workspace, workspace_root)
                 _remove_workspace_path(dsh_home, dsh_home_root)
                 _remove_workspace_path(state_file, state_root)
                 removed_step_ids.append(str(step_uuid))
