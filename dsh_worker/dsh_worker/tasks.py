@@ -1,5 +1,6 @@
 """Execute DSH requests and relay their results to Django."""
 
+import contextlib
 import fcntl
 import json
 import logging
@@ -337,6 +338,85 @@ def _build_dsh_harness_options(  # noqa: PLR0913
     return harness_options
 
 
+def _ensure_github_known_hosts() -> Path | None:
+    """Cache GitHub's host key once per container for StrictHostKeyChecking."""
+    known_hosts = Path("/tmp/ssh/known_hosts")
+    if known_hosts.exists():
+        return known_hosts
+    try:
+        known_hosts.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with known_hosts.open("w", encoding="utf-8") as host_file:
+            subprocess.run(
+                ["ssh-keyscan", "-t", "ed25519", "github.com"],
+                check=True,
+                stdout=host_file,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+        known_hosts.chmod(0o600)
+        return known_hosts
+    except (OSError, subprocess.SubprocessError):
+        logger.warning("Unable to fetch GitHub host key; using accept-new host checking")
+        return None
+
+
+@contextlib.contextmanager
+def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
+    """Scope a project's GitHub credentials to one DSH execution.
+
+    The SSH private key is written to an ephemeral 0600 file referenced by
+    GIT_SSH_COMMAND and GITHUB_TOKEN/GH_TOKEN are exported. Previous
+    environment values are restored and the key material is removed when the
+    execution ends, so credentials never leak between projects.
+    """
+    saved: dict[str, str | None] = {}
+    key_dir: Path | None = None
+
+    def _set_env(name: str, value: str) -> None:
+        if name not in saved:
+            saved[name] = os.environ.get(name)
+        os.environ[name] = value
+
+    try:
+        if project_id:
+            try:
+                credentials = WorkerApiClient().github_credentials(project_id)
+            except Exception:  # noqa: BLE001 - credentials are best-effort
+                logger.exception("Unable to fetch GitHub credentials for project %s", project_id)
+                credentials = {}
+            private_key = credentials.get("github_ssh_private_key", "").strip()
+            token = credentials.get("github_token", "").strip()
+            if private_key:
+                key_dir = Path(tempfile.mkdtemp(prefix=f"af-github-{execution_uuid}-"))
+                key_file = key_dir / "id"
+                key_file.write_text(private_key + "\n", encoding="utf-8")
+                os.chmod(key_file, 0o600)
+                known_hosts = _ensure_github_known_hosts()
+                if known_hosts is not None:
+                    _set_env(
+                        "GIT_SSH_COMMAND",
+                        f"ssh -i {key_file} -o UserKnownHostsFile={known_hosts} "
+                        "-o StrictHostKeyChecking=yes",
+                    )
+                else:
+                    _set_env(
+                        "GIT_SSH_COMMAND",
+                        f"ssh -i {key_file} -o StrictHostKeyChecking=accept-new",
+                    )
+            if token:
+                _set_env("GITHUB_TOKEN", token)
+                _set_env("GH_TOKEN", token)
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if key_dir is not None:
+            shutil.rmtree(key_dir, ignore_errors=True)
+
+
 def _run_dsh(  # noqa: PLR0913
     *,
     dsh_home: Path,
@@ -485,18 +565,19 @@ def _execute_workflow_execution(  # noqa: PLR0912, PLR0913, PLR0915
                     state_file,
                     {"status": "running", "session_id": session_id},
                 )
-                final_response = _run_dsh(
-                    dsh_home=dsh_home,
-                    workspace=workspace,
-                    session_id=session_id,
-                    prompt=prompt,
-                    resume=state["status"] == "running",
-                    model=model,
-                    provider=provider,
-                    base_url=base_url,
-                    max_tokens=max_tokens,
-                    reasoning_effort=reasoning_effort,
-                )
+                with _github_credentials(project_id, execution_uuid):
+                    final_response = _run_dsh(
+                        dsh_home=dsh_home,
+                        workspace=workspace,
+                        session_id=session_id,
+                        prompt=prompt,
+                        resume=state["status"] == "running",
+                        model=model,
+                        provider=provider,
+                        base_url=base_url,
+                        max_tokens=max_tokens,
+                        reasoning_effort=reasoning_effort,
+                    )
                 _write_state(
                     state_file,
                     {

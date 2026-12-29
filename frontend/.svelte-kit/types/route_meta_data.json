@@ -1,0 +1,15 @@
+{
+	"/": [],
+	"/employees": [],
+	"/employees/new": [],
+	"/employees/[slug]": [],
+	"/login": [],
+	"/logs": [],
+	"/office": [],
+	"/projects": [],
+	"/projects/new": [],
+	"/projects/[projectId]": [],
+	"/setup": [],
+	"/tasks": [],
+	"/users": []
+}

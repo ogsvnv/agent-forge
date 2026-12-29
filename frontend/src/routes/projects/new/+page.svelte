@@ -12,6 +12,8 @@
   let description = $state("");
   let repositoryUrl = $state("");
   let defaultBranch = $state("main");
+  let sshPrivateKey = $state("");
+  let githubToken = $state("");
   let agents = $state<AgentOption[]>([]);
   let selectedTeamMemberIds = $state<string[]>([]);
   let isLoadingAgents = $state(true);
@@ -79,6 +81,8 @@
           description,
           repository_url: repositoryUrl,
           default_branch: defaultBranch,
+          github_ssh_private_key: sshPrivateKey,
+          github_token: githubToken,
           team_member_ids: selectedTeamMemberIds
         })
       });
@@ -167,6 +171,31 @@
     <label>
       Основная ветка
       <input bind:value={defaultBranch} name="default_branch" maxlength="255" placeholder="main" />
+    </label>
+
+    <label class="field-wide">
+      SSH-ключ для GitHub (приватный)
+      <textarea
+        bind:value={sshPrivateKey}
+        name="github_ssh_private_key"
+        rows="5"
+        autocomplete="off"
+        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
+      ></textarea>
+      <small>Необязательно. Ключ хранится только для этого проекта и не возвращается в интерфейсе.</small>
+    </label>
+
+    <label>
+      GitHub-токен
+      <input
+        bind:value={githubToken}
+        name="github_token"
+        type="password"
+        maxlength="255"
+        autocomplete="off"
+        placeholder="ghp_…"
+      />
+      <small>Для gh CLI и создания PR. Хранится только для этого проекта.</small>
     </label>
 
     <fieldset class="team-selection field-wide">

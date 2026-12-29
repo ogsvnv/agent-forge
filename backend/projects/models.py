@@ -22,6 +22,10 @@ class Project(models.Model):
     description = models.TextField(blank=True)
     repository_url = models.CharField(max_length=500, blank=True)
     default_branch = models.CharField(max_length=255, default="main")
+    # Per-project GitHub credentials. Stored write-only: the public API never
+    # serializes them, only the private worker API hands them to the dsh-worker.
+    github_ssh_private_key = models.TextField(blank=True)
+    github_token = models.CharField(max_length=255, blank=True)
     team_members = models.ManyToManyField(
         "agents.AgentProfile",
         blank=True,
@@ -40,6 +44,11 @@ class Project(models.Model):
         ordering = ("-updated_at", "-created_at")
         verbose_name = "Проект"
         verbose_name_plural = "Проекты"
+
+    @property
+    def has_github_credentials(self) -> bool:
+        """Whether any GitHub credential is stored for this project."""
+        return bool(self.github_ssh_private_key.strip() or self.github_token.strip())
 
     def __str__(self) -> str:
         return self.name
