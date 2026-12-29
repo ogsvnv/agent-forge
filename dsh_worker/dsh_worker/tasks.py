@@ -32,6 +32,7 @@ def _report_failure(
     step_id: str,
     worker_id: str,
     task_id: str,
+    attempt_id: str,
     message: str,
     task: Any,
 ) -> None:
@@ -41,7 +42,7 @@ def _report_failure(
             step_id=step_id,
             event_type="dsh.failed",
             message=message,
-            event_id=f"{task_id}:{worker_id}:failed",
+            event_id=f"{task_id}:{attempt_id}:failed",
             worker_id=worker_id,
         )
     except WorkerApiError as exc:
@@ -222,6 +223,10 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     step_uuid = uuid.UUID(step_id)
     task_id = str(self.request.id or uuid.uuid4())
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{task_id}"[:120]
+    # Unique per attempt: task_id is deterministic per step and the pid can
+    # repeat after a container restart, so without this the backend
+    # idempotency check would swallow dsh.started and never grant the lease.
+    attempt_id = uuid.uuid4().hex[:12]
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
@@ -248,7 +253,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                 step_id=str(step_uuid),
                 event_type="dsh.started",
                 message="DSH начал выполнение задачи.",
-                event_id=f"{task_id}:{worker_id}:started",
+                event_id=f"{task_id}:{attempt_id}:started",
                 worker_id=worker_id,
                 payload={"session_id": session_id},
             )
@@ -304,7 +309,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.completed",
             message=final_response[:500] or "DSH завершил задачу.",
-            event_id=f"{task_id}:{worker_id}:completed",
+            event_id=f"{task_id}:{attempt_id}:completed",
             worker_id=worker_id,
             payload=payload,
         )
@@ -328,6 +333,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             str(step_uuid),
             worker_id,
             task_id,
+            attempt_id,
             "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
             self,
         )
@@ -337,6 +343,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             str(step_uuid),
             worker_id,
             task_id,
+            attempt_id,
             f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
             self,
         )
