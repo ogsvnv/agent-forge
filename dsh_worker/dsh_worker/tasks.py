@@ -185,7 +185,7 @@ def _run_dsh(  # noqa: PLR0913
                 result = harness.run(prompt, session_id=session_id)
             else:
                 result = session.run(
-                    "Continue the original task from the saved session. Inspect the current workspace "
+                    "Continue the original task from the saved session. Inspect the workspace "
                     "and complete only the remaining work. Do not repeat completed actions."
                 )
         else:
