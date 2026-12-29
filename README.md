@@ -13,7 +13,7 @@ Agent Forge — прототип системы управления коман�
 3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
 4. Запишите его в `DJANGO_SECRET_KEY`, сгенерируйте отдельный `DSH_WORKER_API_TOKEN` той же командой и замените `POSTGRES_PASSWORD` в `.env`. Для запуска DSH задайте `DEEPSEEK_API_KEY`, `DSH_MODEL` и `GITHUB_SSH_PRIVATE_KEY`. Чтобы DSH мог автоматически создавать приватные GitHub-репозитории, задайте `GITHUB_TOKEN` с правом создания репозиториев (fine-grained token: `Administration: Read and write`). Токен наследуется процессом DSH и используется его GitHub CLI (gh); DSH Worker сам не вызывает GitHub API.
 Для OpenAI Chat Completions вместо встроенного Messages API задайте в `.env`:
-`DSH_API_PROTOCOL=openai-completions`, `DSH_PROVIDER_BASE_URL` (адрес API, обычно с суффиксом `/v1`), `DSH_MODEL` (точный ID модели) и, при необходимости, `OPENAI_COMPAT_API_KEY`. В этом режиме используется отдельный маршрут `DSH_OPENAI_COMPAT_PROVIDER`; ключ передаётся адаптеру через `DSH_PROVIDER_API_KEY_ENV`. DSH Worker установит закреплённую версию адаптера при первом запуске каждой изолированной DSH-сессии.
+`DSH_API_PROTOCOL=openai-completions`, `DSH_PROVIDER_BASE_URL` (адрес API, обычно с суффиксом `/v1`), `DSH_MODEL` (точный ID модели) и, при необходимости, `OPENAI_COMPAT_API_KEY`. В этом режиме используется отдельный маршрут `DSH_OPENAI_COMPAT_PROVIDER`; при наличии ключ передаётся адаптеру через `OPENAI_COMPAT_API_KEY`. DSH Worker установит закреплённую версию адаптера при первом запуске каждой изолированной DSH-сессии.
 
 5. Запустите: `docker compose up -d --build`.
 6. Откройте приложение и создайте первого администратора на странице `/setup`. Эта форма доступна только до создания первой учётной записи.
