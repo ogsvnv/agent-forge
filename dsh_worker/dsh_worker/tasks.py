@@ -161,6 +161,7 @@ def _ensure_openai_compat_plugin(dsh_home: Path, profile: str) -> None:
     subprocess.run(
         ["pnpm", "config", "set", "ignore-workspace-root-check", "true", "--location", "global"],
         env=environment,
+        check=False,
         capture_output=True,
         text=True,
         timeout=60,
