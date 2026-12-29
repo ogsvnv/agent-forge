@@ -495,7 +495,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     with (
         patch(
             "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-            return_value=[step_id],
+            return_value=([step_id], []),
         ),
         patch(
             "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
@@ -504,7 +504,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     ):
         assert tasks.cleanup_workspaces() == 1
 
-    acknowledge.assert_called_once_with([step_id])
+    acknowledge.assert_called_once_with([step_id], [])
     assert not workspace.exists()
     assert not legacy_task_workspace.exists()
     assert project_workspace.exists()
@@ -529,7 +529,7 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
         with (
             patch(
                 "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
-                return_value=[step_id],
+                return_value=([step_id], []),
             ),
             patch(
                 "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
@@ -539,3 +539,59 @@ def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatc
 
     acknowledge.assert_not_called()
     assert workspace.exists()
+
+
+def test_execute_workflow_task_reports_events_with_task_kind(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    reported = []
+
+    def fake_run_dsh(**kwargs):
+        assert kwargs["session_id"] == f"workflow-task-{task_id}"
+        return "Task result."
+
+    with (
+        patch("dsh_worker.tasks.report_event", side_effect=lambda **kw: reported.append(kw)),
+        patch("dsh_worker.tasks._run_dsh", side_effect=fake_run_dsh),
+    ):
+        result = tasks.execute_workflow_task(
+            task_id=task_id,
+            prompt="Do the work.",
+        )
+
+    assert result["result"] == "Task result."
+    assert [event["event_type"] for event in reported] == ["dsh.started", "dsh.completed"]
+    assert all(event.get("kind") == "task" for event in reported)
+    assert all(event["step_id"] == task_id for event in reported)
+    assert (workspaces / ".state" / f"{task_id}.json").exists()
+
+
+def test_cleanup_removes_task_workspace_and_acknowledges_task_ids(tmp_path, monkeypatch):
+    task_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    workspace = workspaces / task_id
+    workspace.mkdir(parents=True)
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+
+    with (
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.cleanup_candidates",
+            return_value=([], [task_id]),
+        ),
+        patch(
+            "dsh_worker.tasks.WorkerApiClient.acknowledge_workspace_cleanup",
+            return_value=1,
+        ) as acknowledge,
+    ):
+        assert tasks.cleanup_workspaces() == 1
+
+    acknowledge.assert_called_once_with([], [task_id])
+    assert not workspace.exists()

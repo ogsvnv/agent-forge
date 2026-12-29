@@ -9,11 +9,21 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from projects.models import Project, ProjectStage, ProjectTask
+from projects.models import Project, ProjectTask
 
-from workflows.client import enqueue_dsh_execution
-from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
-from workflows.models import WorkflowDispatchLock, WorkflowEvent, WorkflowRun, WorkflowStep
+from workflows.client import enqueue_dsh_execution, enqueue_dsh_task_execution
+from workflows.events import (
+    ACTIVE_STEP_STATUSES,
+    record_workflow_event,
+    record_workflow_task_event,
+)
+from workflows.models import (
+    WorkflowDispatchLock,
+    WorkflowEvent,
+    WorkflowRun,
+    WorkflowStep,
+    WorkflowTask,
+)
 from workflows.pipeline import PROJECT_PIPELINE, PROJECT_PIPELINE_BY_KEY
 
 logger = logging.getLogger(__name__)
@@ -356,48 +366,6 @@ def _available_agent_for_position(spec):
     return None, None
 
 
-def _block_project_stage(
-    run: WorkflowRun,
-    project: Project,
-    stage_numbers: tuple[int, ...],
-    message: str,
-) -> None:
-    run.status = WorkflowRun.Status.WAITING
-    run.save(update_fields=("status", "updated_at"))
-    ProjectStage.objects.filter(project=project, number__in=stage_numbers).update(
-        status=ProjectStage.Status.BLOCKED,
-        last_message=message[:2000],
-    )
-
-
-def _mark_stages_started(
-    project: Project,
-    stage_numbers: tuple[int, ...],
-    message: str,
-    agent: AgentProfile,
-) -> None:
-    now = timezone.now()
-    for stage in ProjectStage.objects.select_for_update().filter(
-        project=project, number__in=stage_numbers
-    ):
-        if stage.status == ProjectStage.Status.COMPLETED:
-            continue
-        stage.status = ProjectStage.Status.IN_PROGRESS
-        stage.responsible_agent = agent
-        stage.last_message = message[:2000]
-        if stage.started_at is None:
-            stage.started_at = now
-        stage.save(
-            update_fields=(
-                "status",
-                "responsible_agent",
-                "last_message",
-                "started_at",
-                "updated_at",
-            )
-        )
-
-
 def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PLR0915
     """Create the next employee step if its employee is currently available."""
     try:
@@ -434,26 +402,15 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 if run.status != WorkflowRun.Status.WAITING:
                     run.status = WorkflowRun.Status.WAITING
                     run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
-                    status=ProjectStage.Status.BLOCKED,
-                    last_message="Ожидается GitHub-репозиторий для продолжения работы.",
-                )
                 return None
             if run.status == WorkflowRun.Status.WAITING and not steps:
                 run.status = WorkflowRun.Status.QUEUED
                 run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number=1).update(
-                    status=ProjectStage.Status.PENDING, last_message=""
-                )
             agent, block_message = _available_agent_for_position(spec)
             if agent is None:
                 if block_message:
-                    _block_project_stage(
-                        run,
-                        project,
-                        spec.stage_numbers,
-                        block_message,
-                    )
+                    run.status = WorkflowRun.Status.WAITING
+                    run.save(update_fields=("status", "updated_at"))
                 return None
             try:
                 if project.repository_url:
@@ -461,14 +418,11 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 elif spec.key != "intake":
                     raise ValueError("Для продолжения workflow необходим GitHub repository.")
                 base_branch = validate_base_branch(project.default_branch)
-            except ValueError as error:
+            except ValueError:
                 run.status = WorkflowRun.Status.FAILED
                 run.save(update_fields=("status", "updated_at"))
                 Project.objects.filter(pk=project.pk).update(
                     status=Project.Status.ON_HOLD, updated_at=timezone.now()
-                )
-                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
-                    status=ProjectStage.Status.BLOCKED, last_message=str(error)
                 )
                 return None
             previous_steps = [
@@ -490,12 +444,6 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                     run, spec, previous_steps, previous_branch, str(step.pk), agent
                 )
                 step.save()
-            _mark_stages_started(
-                project,
-                spec.stage_numbers,
-                f"{agent.name} получил задачу: {spec.title}.",
-                agent,
-            )
             Project.objects.filter(pk=project.pk).update(
                 status=Project.Status.ACTIVE, updated_at=timezone.now()
             )
@@ -513,10 +461,13 @@ def _has_dsh_capacity(step_id: str) -> bool:
         WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
         .exclude(celery_task_id="")
         .count()
+        + WorkflowTask.objects.filter(status__in=ACTIVE_STEP_STATUSES)
+        .exclude(celery_task_id="")
+        .count()
     )
     if active_sessions >= settings.DSH_SLOT:
         logger.info(
-            "DSH capacity reached (%s/%s); step %s remains queued",
+            "DSH capacity reached (%s/%s); execution %s remains queued",
             active_sessions,
             settings.DSH_SLOT,
             step_id,
@@ -561,11 +512,9 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
                 replacement, block_message = _available_agent_for_position(spec)
                 if replacement is None:
                     if block_message:
-                        _block_project_stage(
-                            step.run,
-                            project,
-                            spec.stage_numbers,
-                            block_message,
+                        WorkflowRun.objects.filter(pk=step.run_id).update(
+                            status=WorkflowRun.Status.WAITING,
+                            updated_at=timezone.now(),
                         )
                     return False
                 previous_steps = list(
@@ -587,14 +536,10 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             if agent.is_on_vacation:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
                 if spec and project is not None:
-                    ProjectStage.objects.filter(
-                        project=project,
-                        number__in=spec.stage_numbers,
-                    ).update(
-                        status=ProjectStage.Status.BLOCKED,
-                        last_message=(
-                            f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
-                        ),
+                    logger.info(
+                        "%s is on vacation; step %s waits for their return",
+                        agent.name,
+                        step.pk,
                     )
                 if task is not None:
                     ProjectTask.objects.filter(pk=task.pk).update(
@@ -635,14 +580,6 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
                 ProjectTask.objects.filter(pk=task.pk).update(
                     status=ProjectTask.Status.IN_PROGRESS,
                     updated_at=timezone.now(),
-                )
-            spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
-            if spec:
-                _mark_stages_started(
-                    project,
-                    spec.stage_numbers,
-                    f"{agent.name} получил задачу: {step.title}.",
-                    agent,
                 )
             if project is not None:
                 Project.objects.filter(pk=project.pk).update(
@@ -753,5 +690,247 @@ def dispatch_ready_project_steps(limit: int = 100) -> int:
     for run_id in run_ids:
         step_id = _prepare_next_step(str(run_id))
         if step_id and _dispatch_step(step_id):
+            dispatched += 1
+    return dispatched
+
+
+def _build_workflow_task_prompt(task: WorkflowTask) -> str:
+    """Build the DSH prompt for a workflow task from its agent and dependencies."""
+    agent = task.agent
+    project = task.project
+    lines = [
+        "Тебе назначено задание в Agent Forge.",
+        f"ID задания Agent Forge: {task.pk}",
+        f"Сотрудник: {agent.name}",
+        f"Твоя роль: {agent.role}.",
+    ]
+    if project is not None:
+        lines.extend(
+            [
+                "",
+                f"Проект: {project.name}",
+                f"Описание проекта: {project.description or 'Не указано.'}",
+            ]
+        )
+        if project.repository_url:
+            lines.extend(
+                [
+                    f"GitHub repository: {normalize_github_repository_url(project.repository_url)}",
+                    f"Ветка-основа: {task.base_branch}",
+                ]
+            )
+        else:
+            lines.append("GitHub repository: не указан.")
+    else:
+        lines.extend(["", "Проект: не привязан."])
+
+    if agent.duties.strip():
+        lines.extend(["", "ДОЛЖНОСТНЫЕ ОБЯЗАННОСТИ СОТРУДНИКА:", agent.duties.strip()])
+    if agent.instructions.strip():
+        lines.extend(
+            [
+                "",
+                f"ПЕРСОНАЛЬНЫЕ ИНСТРУКЦИИ СОТРУДНИКА — {agent.name}:",
+                agent.instructions.strip(),
+            ]
+        )
+
+    dependencies = list(task.dependencies.all())
+    if dependencies:
+        lines.extend(["", "ЗАВИСЯЩИЕ ЗАДАЧИ (уже выполнены):"])
+        for dependency in dependencies:
+            result = dependency.result.strip() or dependency.last_message
+            lines.extend(
+                [
+                    f"- {dependency.title} ({dependency.get_status_display()}): "
+                    f"{result[:2000] if result else 'результат не получен.'}"
+                ]
+            )
+
+    lines.extend(
+        [
+            "",
+            "ЗАДАНИЕ:",
+            task.title,
+            "",
+            "ОПИСАНИЕ И ТРЕБОВАНИЯ:",
+            task.description.strip() or "Дополнительное описание не указано.",
+            "",
+            "ПРАВИЛА ВЫПОЛНЕНИЯ:",
+            "1. Выполни именно задание Agent Forge с учётом своей роли и инструкций.",
+            "2. Если инструкция сотрудника противоречит конкретному заданию, приоритет у задания.",
+            "3. Не раскрывай секреты, токены, приватные ключи и содержимое .env.",
+            "4. Не утверждай, что действие выполнено, если фактически его не выполнял.",
+            "5. В конце дай краткий отчёт на русском языке: результат, проверки и блокеры.",
+        ]
+    )
+    if project is not None:
+        lines.extend(
+            [
+                "",
+                "ПОСТОЯННАЯ РАБОЧАЯ КОПИЯ ПРОЕКТА:",
+                "Текущая рабочая директория привязана к проекту и сохраняется между заданиями. "
+                "Не создавай вложенный каталог проекта и не клонируй существующую копию повторно.",
+                "Перед работой проверь git status --short --branch, git rev-parse "
+                "--show-toplevel и git remote -v. Если .git уже существует, проверь origin "
+                "и используй эту копию. Если URL проекта задан, origin должен ему соответствовать; "
+                "при несовпадении не меняй remote автоматически и сообщи о блокере.",
+                (
+                    f"Если .git отсутствует и URL проекта задан "
+                    f"({normalize_github_repository_url(project.repository_url)}), "
+                    "клонируй репозиторий в текущую директорию только если она пуста."
+                    if project.repository_url
+                    else "Если .git и origin отсутствуют, проверь gh auth status и создай "
+                    "приватный GitHub-репозиторий из текущей директории через gh repo create. "
+                    "Подготовь README.md, выполни git init и первый commit; имя репозитория "
+                    "сформируй из названия проекта. Не создавай новый репозиторий, если origin "
+                    "уже существует."
+                ),
+                f"Ожидаемая базовая ветка: {task.base_branch}. Если рабочее дерево чистое, "
+                "получи изменения через git fetch origin и обнови базовую ветку только "
+                "fast-forward способом. Если есть незакоммиченные изменения, не переключай "
+                "ветки и не перезаписывай файлы — сообщи о блокере.",
+                "Не используй git reset --hard, git clean и другие команды, удаляющие "
+                "незакоммиченные или неотслеживаемые файлы.",
+                f"Для изменений создай/возобнови ветку agent-forge/task-{task.pk}; "
+                "не изменяй основную ветку. Для аналитики, ревью и QA работай на чтение "
+                "в ожидаемой ветке и не создавай commits, если реализация прямо не требуется.",
+                "При реализации выполни релевантные проверки, создай commit и отправь "
+                "рабочую ветку в GitHub. В отчёте укажи фактические repository URL, "
+                "основную ветку, рабочую ветку и commit SHA.",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "ФОРМАТ МАШИННОГО РЕЗУЛЬТАТА:",
+            "В конце ответа добавь одну строку с JSON-комментарием:",
+            '<!-- AGENT_FORGE_RESULT: {"repository_url": null, "default_branch": null, '
+            '"branch": null, "commit_sha": null} -->',
+            "Укажи фактические значения repository_url, default_branch, branch и commit_sha. "
+            "Если значение неизвестно, используй null. Не включай секреты.",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def create_workflow_task(  # noqa: PLR0913
+    *,
+    project: Project | None,
+    agent: AgentProfile,
+    title: str,
+    description: str = "",
+    dependencies: list[WorkflowTask] | None = None,
+    base_branch: str = "main",
+) -> WorkflowTask:
+    """Create a queued workflow task ready for dependency-aware dispatch."""
+    base_branch = validate_base_branch(base_branch)
+    task = WorkflowTask.objects.create(
+        project=project,
+        agent=agent,
+        title=title,
+        description=description,
+        base_branch=base_branch,
+    )
+    if dependencies:
+        task.dependencies.set(dependencies)
+    return task
+
+
+def _dispatch_workflow_task(task_id: str) -> bool:  # noqa: PLR0911, PLR0912
+    """Send one queued workflow task to the DSH worker when capacity allows."""
+    try:
+        with transaction.atomic():
+            task = (
+                WorkflowTask.objects.select_for_update(of=("self",))
+                .select_related("agent", "project")
+                .get(pk=task_id)
+            )
+            if task.status != WorkflowTask.Status.QUEUED or task.celery_task_id:
+                return False
+            if task.agent_id is None:
+                return False
+            if not _has_dsh_capacity(str(task.pk)):
+                return False
+            agent = AgentProfile.objects.select_for_update().get(pk=task.agent_id)
+            if not agent.is_hired or not agent.is_active:
+                record_workflow_task_event(
+                    task_id=task.pk,
+                    source=WorkflowEvent.Source.SYSTEM,
+                    event_type="task.failed",
+                    message=(
+                        f"{agent.name} больше не может выполнять задачи: "
+                        "сотрудник не нанят или отключён."
+                    ),
+                    external_id=f"task-executor-unavailable:{task.pk}",
+                )
+                return False
+            if not task.prompt:
+                task.prompt = _build_workflow_task_prompt(task)
+                task.save(update_fields=("prompt", "updated_at"))
+            record_workflow_task_event(
+                task_id=task.pk,
+                source=WorkflowEvent.Source.SYSTEM,
+                event_type="task.assigned",
+                message=(
+                    f"{agent.name} получил задачу «{task.title}»."
+                    + (f" Проект: «{task.project.name}»." if task.project_id else "")
+                ),
+                external_id=f"task-assigned:{task.pk}",
+            )
+            celery_task_id = enqueue_dsh_task_execution(
+                task_id=str(task.pk),
+                prompt=task.prompt,
+                project_id=str(task.project_id) if task.project_id else None,
+                celery_task_id=f"workflow-task-{task.pk}",
+            )
+            WorkflowTask.objects.filter(pk=task.pk, celery_task_id="").update(
+                celery_task_id=celery_task_id,
+                updated_at=timezone.now(),
+            )
+            if task.project_id:
+                Project.objects.filter(pk=task.project_id).update(
+                    status=Project.Status.ACTIVE, updated_at=timezone.now()
+                )
+        return True
+    except Exception as error:
+        logger.exception("Unable to dispatch workflow task %s", task_id)
+        try:
+            record_workflow_task_event(
+                task_id=task_id,
+                source=WorkflowEvent.Source.SYSTEM,
+                event_type="task.failed",
+                message=(f"Не удалось передать задачу DSH Worker: {type(error).__name__}: {error}")[
+                    :1000
+                ],
+                external_id=f"task-dispatch-failed:{task_id}",
+            )
+        except Exception:
+            logger.exception("Unable to persist dispatch failure for workflow task %s", task_id)
+        return False
+
+
+def dispatch_ready_workflow_tasks(limit: int = 100) -> int:
+    """Dispatch queued tasks whose dependencies have all succeeded."""
+    dispatched = 0
+    candidates = list(
+        WorkflowTask.objects.filter(
+            status=WorkflowTask.Status.QUEUED,
+            celery_task_id="",
+            agent__isnull=False,
+        )
+        .order_by("created_at")
+        .prefetch_related("dependencies")
+        .values_list("pk", flat=True)[:limit]
+    )
+    for candidate_id in candidates:
+        task = WorkflowTask.objects.prefetch_related("dependencies").get(pk=candidate_id)
+        if not all(
+            dependency.status == WorkflowTask.Status.SUCCEEDED
+            for dependency in task.dependencies.all()
+        ):
+            continue
+        if _dispatch_workflow_task(str(candidate_id)):
             dispatched += 1
     return dispatched

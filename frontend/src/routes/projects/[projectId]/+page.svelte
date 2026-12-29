@@ -2,19 +2,6 @@
   import { onMount } from "svelte";
   import { page } from "$app/state";
 
-  type Stage = {
-    id: string;
-    number: number;
-    title: string;
-    description: string;
-    status: string;
-    status_label: string;
-    responsible_agent: { name: string; role: string; slug: string } | null;
-    last_message: string;
-    started_at: string | null;
-    finished_at: string | null;
-  };
-
   type Project = {
     id: string;
     name: string;
@@ -22,32 +9,42 @@
     repository_url: string;
     default_branch: string;
     status_label: string;
-    stages_total: number;
-    stages_completed: number;
-    stages: Stage[];
+  };
+
+  type WorkflowTask = {
+    id: string;
+    agent: { id: string; name: string; role: string } | null;
+    title: string;
+    description: string;
+    base_branch: string;
+    status: string;
+    status_label: string;
+    result: string;
+    dependencies: { id: string; title: string }[];
+  };
+
+  type AgentOption = {
+    id: string;
+    name: string;
+    role: string;
+    is_hired: boolean;
   };
 
   let project = $state<Project | null>(null);
   let isLoading = $state(true);
   let loadError = $state("");
+  let workflowTasks = $state<WorkflowTask[]>([]);
+  let agents = $state<AgentOption[]>([]);
+  let newTitle = $state("");
+  let newDescription = $state("");
+  let newAgentId = $state("");
+  let newBaseBranch = $state("");
+  let newDependencyIds = $state<string[]>([]);
+  let createError = $state("");
+  let isCreating = $state(false);
 
   const projectId = $derived(page.params.projectId ?? "");
-  const progress = $derived(
-    project && project.stages_total
-      ? Math.round(project.stages_completed / project.stages_total * 100)
-      : 0
-  );
-
-  function formatDate(value: string | null): string {
-    return value
-      ? new Date(value).toLocaleString("ru-RU", {
-          day: "2-digit",
-          month: "short",
-          hour: "2-digit",
-          minute: "2-digit"
-        })
-      : "";
-  }
+  const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
 
   async function loadProject(id: string): Promise<void> {
     try {
@@ -60,6 +57,7 @@
       }
       const payload = (await response.json()) as { project: Project };
       project = payload.project;
+      newBaseBranch = payload.project.default_branch || "main";
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки проекта.";
@@ -68,14 +66,86 @@
     }
   }
 
+  async function loadWorkflowTasks(id: string): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/projects/" + id + "/workflow-tasks/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        return;
+      }
+      const payload = (await response.json()) as { tasks: WorkflowTask[] };
+      workflowTasks = payload.tasks ?? [];
+    } catch {
+      /* Keep the current list when a refresh fails. */
+    }
+  }
+
+  async function loadAgents(): Promise<void> {
+    try {
+      const response = await fetch("/api/v1/agents/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        return;
+      }
+      const payload = (await response.json()) as { agents?: AgentOption[] };
+      agents = payload.agents ?? [];
+    } catch {
+      /* Agent select stays empty when the list cannot be loaded. */
+    }
+  }
+
+  async function createWorkflowTask(): Promise<void> {
+    createError = "";
+    if (!newTitle.trim() || !newAgentId) {
+      createError = "Укажите название задачи и сотрудника.";
+      return;
+    }
+    isCreating = true;
+    try {
+      const response = await fetch("/api/v1/projects/" + projectId + "/workflow-tasks/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          title: newTitle.trim(),
+          description: newDescription.trim(),
+          agent_id: newAgentId,
+          base_branch: newBaseBranch.trim() || "main",
+          dependencies: newDependencyIds
+        })
+      });
+      const payload = (await response.json().catch(() => ({}))) as { detail?: string };
+      if (!response.ok) {
+        throw new Error(payload.detail || "Не удалось создать задачу (" + response.status + ").");
+      }
+      newTitle = "";
+      newDescription = "";
+      newDependencyIds = [];
+      await loadWorkflowTasks(projectId);
+    } catch (error) {
+      createError = error instanceof Error ? error.message : "Не удалось создать задачу.";
+    } finally {
+      isCreating = false;
+    }
+  }
+
   onMount(() => {
     void loadProject(projectId);
+    void loadWorkflowTasks(projectId);
+    void loadAgents();
+    const refresh = window.setInterval(() => {
+      void loadWorkflowTasks(projectId);
+    }, 15000);
+    return () => window.clearInterval(refresh);
   });
 </script>
 
 <svelte:head>
   <title>{project ? project.name + " — Проекты" : "Проект — Agent Forge"}</title>
-  <meta name="description" content="Этапы и состояние проекта в Agent Forge." />
+  <meta name="description" content="Состояние проекта в Agent Forge." />
 </svelte:head>
 
 {#if isLoading}
@@ -116,47 +186,89 @@
         <strong class="branch">{project.default_branch}</strong>
       </div>
     </div>
-    <div class="progress-block">
-      <div class="progress-copy"><span>Общий прогресс</span><strong>{project.stages_completed} из {project.stages_total} · {progress}%</strong></div>
-      <div class="progress-track"><span style={"width: " + progress + "%"}></span></div>
-    </div>
   </section>
 
-  <section class="stages-section">
-    <div class="section-heading">
-      <div>
-        <h2>Этапы проекта</h2>
-        <p>Последовательность управления и выполнения проекта.</p>
-      </div>
-      <span class="count">08 ЭТАПОВ</span>
+  <section class="panel tasks-panel">
+    <div class="tasks-heading">
+      <h2>Workflow-задачи</h2>
+      <p>Задачи запускаются автоматически, когда все зависимости выполнены.</p>
     </div>
-
-    <div class="stage-list">
-      {#each project.stages as stage (stage.id)}
-        <article class={"panel stage-card " + stage.status}>
-          <div class="stage-number">{stage.number.toString().padStart(2, "0")}</div>
-          <div class="stage-content">
-            <div class="stage-title-row">
-              <h3>{stage.title}</h3>
-              <span class={"stage-status " + stage.status}>{stage.status_label}</span>
+    {#if workflowTasks.length === 0}
+      <p class="empty">Задач пока нет. Создайте первую ниже.</p>
+    {:else}
+      <ul class="task-list">
+        {#each workflowTasks as task (task.id)}
+          <li>
+            <div class="task-main">
+              <strong>{task.title}</strong>
+              <span class="task-status">{task.status_label}</span>
             </div>
-            <p>{stage.description}</p>
-            {#if stage.responsible_agent}
-              <div class="responsible"><span>Ответственный:</span> <strong>{stage.responsible_agent.name}</strong> <small>{stage.responsible_agent.role}</small></div>
+            <div class="task-meta">
+              <span>Исполнитель: {task.agent ? task.agent.name : "не назначен"}</span>
+              <span>Ветка-основа: {task.base_branch}</span>
+              {#if task.dependencies.length}
+                <span>Зависимости: {task.dependencies.map((dependency) => dependency.title).join(", ")}</span>
+              {/if}
+            </div>
+            {#if task.result}
+              <p class="task-result">{task.result.slice(0, 240)}</p>
             {/if}
-            {#if stage.last_message}
-              <div class="stage-message">{stage.last_message}</div>
-            {/if}
-            {#if stage.started_at || stage.finished_at}
-              <div class="stage-dates">
-                {#if stage.started_at}<span>Начат: {formatDate(stage.started_at)}</span>{/if}
-                {#if stage.finished_at}<span>Завершён: {formatDate(stage.finished_at)}</span>{/if}
-              </div>
-            {/if}
-          </div>
-        </article>
-      {/each}
-    </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    <form class="task-form" onsubmit={(event) => { event.preventDefault(); void createWorkflowTask(); }}>
+      <div class="form-row">
+        <label>
+          Название
+          <input bind:value={newTitle} maxlength="160" required />
+        </label>
+        <label>
+          Сотрудник
+          <select bind:value={newAgentId} required>
+            <option value="" disabled>Выберите сотрудника</option>
+            {#each hiredAgents as agent (agent.id)}
+              <option value={agent.id}>{agent.name} — {agent.role}</option>
+            {/each}
+          </select>
+        </label>
+        <label>
+          Ветка-основа
+          <input bind:value={newBaseBranch} maxlength="255" />
+        </label>
+      </div>
+      <label class="form-wide">
+        Описание
+        <textarea bind:value={newDescription} rows="3" maxlength="5000"></textarea>
+      </label>
+      {#if workflowTasks.length}
+        <fieldset class="form-wide dependencies">
+          <legend>Зависимости</legend>
+          {#each workflowTasks as dependency (dependency.id)}
+            <label class="dependency">
+              <input
+                type="checkbox"
+                checked={newDependencyIds.includes(dependency.id)}
+                onchange={(event) => {
+                  const checked = (event.currentTarget as HTMLInputElement).checked;
+                  newDependencyIds = checked
+                    ? [...newDependencyIds, dependency.id]
+                    : newDependencyIds.filter((id) => id !== dependency.id);
+                }}
+              />
+              {dependency.title}
+            </label>
+          {/each}
+        </fieldset>
+      {/if}
+      {#if createError}
+        <p class="form-error">{createError}</p>
+      {/if}
+      <button type="submit" disabled={isCreating}>
+        {isCreating ? "Создаём…" : "Создать задачу"}
+      </button>
+    </form>
   </section>
 {/if}
 
@@ -169,45 +281,36 @@
   .label { color: #9aa59d; font-size: 8px; font-weight: 750; letter-spacing: 1.2px; }
   .project-status, .branch { color: #435b49; font-size: 12px; font-weight: 650; }
   .repository { overflow: hidden; color: #587a62; font: 10px monospace; text-overflow: ellipsis; white-space: nowrap; }
-  .progress-block { margin-top: 22px; padding-top: 16px; border-top: 1px solid #edf0ec; }
-  .progress-copy { display: flex; justify-content: space-between; color: #89968d; font-size: 10px; }
-  .progress-copy strong { color: #52765a; }
-  .progress-track { height: 7px; overflow: hidden; margin-top: 9px; border-radius: 10px; background: #edf1ec; }
-  .progress-track span { display: block; height: 100%; border-radius: inherit; background: #79a987; }
-  .stages-section { margin-top: 27px; }
-  .section-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
-  .section-heading h2 { margin: 0 0 5px; font: 600 16px "Space Grotesk", sans-serif; }
-  .section-heading p { margin: 0; color: #89968d; font-size: 11px; }
-  .count { color: #52765a; font-size: 9px; font-weight: 750; letter-spacing: 1px; }
-  .stage-list { display: grid; gap: 10px; }
-  .stage-card { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 15px; padding: 17px; }
-  .stage-card.in_progress { border-color: #c5ddc8; background: #fbfdfb; }
-  .stage-card.completed { border-color: #dce9dd; }
-  .stage-card.blocked { border-color: #ead9d2; background: #fffdfc; }
-  .stage-number { display: grid; width: 43px; height: 43px; place-items: center; border-radius: 12px; color: #52765a; background: #edf5eb; font: 700 13px "Space Grotesk", sans-serif; }
-  .stage-card.in_progress .stage-number { color: #fff; background: #5c946b; }
-  .stage-card.completed .stage-number { color: #fff; background: #789e80; }
-  .stage-card.blocked .stage-number { color: #9a5e53; background: #f8ebe7; }
-  .stage-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .stage-title-row h3 { margin: 1px 0 0; color: #3f5546; font: 600 13px "Space Grotesk", sans-serif; }
-  .stage-status { padding: 5px 8px; border-radius: 20px; color: #87938b; background: #f0f2ef; font-size: 8px; font-weight: 650; white-space: nowrap; }
-  .stage-status.in_progress { color: #34734c; background: #edf7ed; }
-  .stage-status.completed { color: #426e54; background: #eaf4eb; }
-  .stage-status.blocked { color: #9a5e53; background: #fbefed; }
-  .stage-content > p { margin: 7px 0 0; color: #87948a; font-size: 10px; line-height: 1.6; }
-  .responsible { margin-top: 10px; color: #87948a; font-size: 9px; }
-  .responsible strong { margin-left: 4px; color: #536e5a; }
-  .responsible small { margin-left: 5px; color: #a0aaa2; }
-  .stage-message { margin-top: 9px; padding: 8px 10px; border-radius: 7px; color: #728276; background: #f6f8f5; font-size: 9px; }
-  .stage-dates { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: #a0aaa2; font-size: 8px; }
   .state-panel { padding: 28px; color: #87948a; text-align: center; font-size: 12px; }
   .state-panel.error { color: #a45e55; }
   .state-panel p { margin: 0 0 10px; }
   .state-panel a { color: #477456; font-weight: 650; }
+  .tasks-panel { margin-top: 20px; padding: 20px; }
+  .tasks-heading h2 { margin: 0; font-size: 15px; }
+  .tasks-heading p { margin: 6px 0 0; color: #87948a; font-size: 12px; }
+  .empty { color: #87948a; font-size: 12px; }
+  .task-list { display: grid; gap: 12px; margin: 16px 0 0; padding: 0; list-style: none; }
+  .task-list li { border: 1px solid #dde5dd; border-radius: 10px; padding: 12px 14px; }
+  .task-main { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+  .task-main strong { font-size: 13px; }
+  .task-status { color: #54705d; font-size: 11px; font-weight: 650; }
+  .task-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; color: #87948a; font-size: 11px; }
+  .task-result { margin: 8px 0 0; color: #435b49; font-size: 12px; white-space: pre-wrap; }
+  .task-form { display: grid; gap: 12px; margin-top: 20px; border-top: 1px solid #dde5dd; padding-top: 16px; }
+  .form-row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+  .form-wide { display: grid; gap: 6px; }
+  .task-form label { display: grid; gap: 6px; color: #87948a; font-size: 11px; font-weight: 650; }
+  .task-form input, .task-form select, .task-form textarea { border: 1px solid #ccd6cc; border-radius: 8px; padding: 8px 10px; font: inherit; }
+  .dependencies { border: 1px solid #dde5dd; border-radius: 8px; padding: 10px 12px; }
+  .dependencies legend { padding: 0 6px; color: #87948a; font-size: 11px; font-weight: 650; }
+  .dependency { display: inline-flex !important; align-items: center; gap: 6px; margin-right: 14px; color: #435b49; font-weight: 500 !important; }
+  .form-error { margin: 0; color: #a45e55; font-size: 12px; }
+  .task-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
+  .task-form button:disabled { opacity: 0.6; }
+  @media (max-width: 700px) {
+    .form-row { grid-template-columns: 1fr; }
+  }
   @media (max-width: 700px) {
     .overview-main { grid-template-columns: 1fr 1fr; }
-    .stage-card { grid-template-columns: 37px minmax(0, 1fr); gap: 10px; padding: 13px; }
-    .stage-number { width: 36px; height: 36px; }
-    .stage-title-row { align-items: flex-start; flex-direction: column; }
   }
 </style>
