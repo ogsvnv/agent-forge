@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
-from projects.models import Project, ProjectStage
+from projects.models import Project
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
@@ -341,9 +341,6 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertFalse(self.run.steps.exists())
         self.run.refresh_from_db()
         self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
-        stage = self.project.stages.get(number=1)
-        self.assertEqual(stage.status, ProjectStage.Status.BLOCKED)
-        self.assertIn("Не нанят сотрудник", stage.last_message)
 
     def test_pipeline_uses_hired_employee_with_matching_position(self):
         template = AgentProfile.objects.get(slug="project-manager")
@@ -372,9 +369,6 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertFalse(self.run.steps.exists())
         self.run.refresh_from_db()
         self.assertEqual(self.run.status, WorkflowRun.Status.WAITING)
-        stage = self.project.stages.get(number=1)
-        self.assertEqual(stage.status, ProjectStage.Status.BLOCKED)
-        self.assertIn("в отпуске", stage.last_message)
 
         project_manager.is_on_vacation = False
         project_manager.save(update_fields=("is_on_vacation",))
@@ -384,10 +378,6 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertEqual(step.agent, project_manager)
         self.run.refresh_from_db()
         self.assertEqual(self.run.status, WorkflowRun.Status.RUNNING)
-        self.assertEqual(
-            self.project.stages.get(number=1).status,
-            ProjectStage.Status.IN_PROGRESS,
-        )
 
     def test_queued_workflow_step_is_not_sent_to_dsh_during_vacation(self):
         developer = AgentProfile.objects.get(slug="developer")
@@ -486,10 +476,6 @@ class ProjectWorkflowOrchestrationTests(TestCase):
         self.assertEqual(self.run.status, WorkflowRun.Status.SUCCEEDED)
         self.assertEqual(self.project.status, Project.Status.COMPLETED)
         self.assertEqual(self.run.steps.count(), len(PROJECT_PIPELINE))
-        self.assertEqual(
-            list(self.project.stages.values_list("status", flat=True)),
-            [ProjectStage.Status.COMPLETED] * 8,
-        )
 
     def test_reviewer_and_qa_results_are_not_interpreted_by_python_markers(self):
         for slug, key, sequence in (

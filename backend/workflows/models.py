@@ -108,6 +108,85 @@ class WorkflowStep(models.Model):
         return f"{self.run}: {self.title}"
 
 
+class WorkflowTask(models.Model):
+    """An executable unit of work assigned to one AI employee.
+
+    Replaces the fixed stage pipeline: tasks are created freely, declare
+    dependencies on other tasks, and are dispatched when all dependencies
+    have succeeded. Execution state mirrors :class:`WorkflowStep`.
+    """
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "В очереди"
+        RUNNING = "running", "Выполняется"
+        REVIEW = "review", "На ревью"
+        WAITING = "waiting", "Ожидает подтверждения"
+        SUCCEEDED = "succeeded", "Завершён"
+        FAILED = "failed", "Ошибка"
+        CANCELLED = "cancelled", "Отменён"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    run = models.ForeignKey(
+        WorkflowRun,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="tasks",
+    )
+    project = models.ForeignKey(
+        "projects.Project",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="workflow_tasks",
+    )
+    agent = models.ForeignKey(
+        AgentProfile,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="workflow_tasks",
+    )
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    dependencies = models.ManyToManyField(
+        "self",
+        symmetrical=False,
+        related_name="dependents",
+        blank=True,
+    )
+    last_message = models.TextField(blank=True)
+    prompt = models.TextField(blank=True)
+    base_branch = models.CharField(max_length=255, default="main")
+    result = models.TextField(blank=True)
+    sequence = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    celery_task_id = models.CharField(max_length=255, blank=True)
+    worker_id = models.CharField(max_length=120, blank=True)
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    dsh_session_id = models.CharField(max_length=255, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    workspace_cleaned_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("sequence", "created_at")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("agent",),
+                condition=Q(status__in=("queued", "running", "review", "waiting")),
+                name="uniq_active_task_per_agent",
+            ),
+        ]
+        verbose_name = "Задача workflow"
+        verbose_name_plural = "Задачи workflow"
+
+    def __str__(self) -> str:
+        return f"{self.project or self.run}: {self.title}"
+
+
 class WorkflowEvent(models.Model):
     """Append-only event received from Celery, DSH, or the system."""
 
@@ -117,7 +196,20 @@ class WorkflowEvent(models.Model):
         SYSTEM = "system", "Система"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    step = models.ForeignKey(WorkflowStep, on_delete=models.CASCADE, related_name="events")
+    step = models.ForeignKey(
+        WorkflowStep,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    task = models.ForeignKey(
+        WorkflowTask,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
     source = models.CharField(max_length=12, choices=Source.choices)
     event_type = models.CharField(max_length=80)
     message = models.TextField(blank=True)

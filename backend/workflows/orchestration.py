@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from projects.models import Project, ProjectStage, ProjectTask
+from projects.models import Project, ProjectTask
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import ACTIVE_STEP_STATUSES, record_workflow_event
@@ -356,48 +356,6 @@ def _available_agent_for_position(spec):
     return None, None
 
 
-def _block_project_stage(
-    run: WorkflowRun,
-    project: Project,
-    stage_numbers: tuple[int, ...],
-    message: str,
-) -> None:
-    run.status = WorkflowRun.Status.WAITING
-    run.save(update_fields=("status", "updated_at"))
-    ProjectStage.objects.filter(project=project, number__in=stage_numbers).update(
-        status=ProjectStage.Status.BLOCKED,
-        last_message=message[:2000],
-    )
-
-
-def _mark_stages_started(
-    project: Project,
-    stage_numbers: tuple[int, ...],
-    message: str,
-    agent: AgentProfile,
-) -> None:
-    now = timezone.now()
-    for stage in ProjectStage.objects.select_for_update().filter(
-        project=project, number__in=stage_numbers
-    ):
-        if stage.status == ProjectStage.Status.COMPLETED:
-            continue
-        stage.status = ProjectStage.Status.IN_PROGRESS
-        stage.responsible_agent = agent
-        stage.last_message = message[:2000]
-        if stage.started_at is None:
-            stage.started_at = now
-        stage.save(
-            update_fields=(
-                "status",
-                "responsible_agent",
-                "last_message",
-                "started_at",
-                "updated_at",
-            )
-        )
-
-
 def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PLR0915
     """Create the next employee step if its employee is currently available."""
     try:
@@ -434,26 +392,15 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 if run.status != WorkflowRun.Status.WAITING:
                     run.status = WorkflowRun.Status.WAITING
                     run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
-                    status=ProjectStage.Status.BLOCKED,
-                    last_message="Ожидается GitHub-репозиторий для продолжения работы.",
-                )
                 return None
             if run.status == WorkflowRun.Status.WAITING and not steps:
                 run.status = WorkflowRun.Status.QUEUED
                 run.save(update_fields=("status", "updated_at"))
-                ProjectStage.objects.filter(project=project, number=1).update(
-                    status=ProjectStage.Status.PENDING, last_message=""
-                )
             agent, block_message = _available_agent_for_position(spec)
             if agent is None:
                 if block_message:
-                    _block_project_stage(
-                        run,
-                        project,
-                        spec.stage_numbers,
-                        block_message,
-                    )
+                    run.status = WorkflowRun.Status.WAITING
+                    run.save(update_fields=("status", "updated_at"))
                 return None
             try:
                 if project.repository_url:
@@ -461,14 +408,11 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                 elif spec.key != "intake":
                     raise ValueError("Для продолжения workflow необходим GitHub repository.")
                 base_branch = validate_base_branch(project.default_branch)
-            except ValueError as error:
+            except ValueError:
                 run.status = WorkflowRun.Status.FAILED
                 run.save(update_fields=("status", "updated_at"))
                 Project.objects.filter(pk=project.pk).update(
                     status=Project.Status.ON_HOLD, updated_at=timezone.now()
-                )
-                ProjectStage.objects.filter(project=project, number__in=spec.stage_numbers).update(
-                    status=ProjectStage.Status.BLOCKED, last_message=str(error)
                 )
                 return None
             previous_steps = [
@@ -490,12 +434,6 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
                     run, spec, previous_steps, previous_branch, str(step.pk), agent
                 )
                 step.save()
-            _mark_stages_started(
-                project,
-                spec.stage_numbers,
-                f"{agent.name} получил задачу: {spec.title}.",
-                agent,
-            )
             Project.objects.filter(pk=project.pk).update(
                 status=Project.Status.ACTIVE, updated_at=timezone.now()
             )
@@ -561,11 +499,9 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
                 replacement, block_message = _available_agent_for_position(spec)
                 if replacement is None:
                     if block_message:
-                        _block_project_stage(
-                            step.run,
-                            project,
-                            spec.stage_numbers,
-                            block_message,
+                        WorkflowRun.objects.filter(pk=step.run_id).update(
+                            status=WorkflowRun.Status.WAITING,
+                            updated_at=timezone.now(),
                         )
                     return False
                 previous_steps = list(
@@ -587,14 +523,10 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             if agent.is_on_vacation:
                 spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
                 if spec and project is not None:
-                    ProjectStage.objects.filter(
-                        project=project,
-                        number__in=spec.stage_numbers,
-                    ).update(
-                        status=ProjectStage.Status.BLOCKED,
-                        last_message=(
-                            f"{agent.name} в отпуске. Продолжение после возвращения сотрудника."
-                        ),
+                    logger.info(
+                        "%s is on vacation; step %s waits for their return",
+                        agent.name,
+                        step.pk,
                     )
                 if task is not None:
                     ProjectTask.objects.filter(pk=task.pk).update(
@@ -635,14 +567,6 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
                 ProjectTask.objects.filter(pk=task.pk).update(
                     status=ProjectTask.Status.IN_PROGRESS,
                     updated_at=timezone.now(),
-                )
-            spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
-            if spec:
-                _mark_stages_started(
-                    project,
-                    spec.stage_numbers,
-                    f"{agent.name} получил задачу: {step.title}.",
-                    agent,
                 )
             if project is not None:
                 Project.objects.filter(pk=project.pk).update(

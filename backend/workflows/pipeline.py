@@ -11,8 +11,6 @@ class PipelineStep:
     key: str
     agent_slug: str
     title: str
-    stage_numbers: tuple[int, ...]
-    completed_stage_numbers: tuple[int, ...]
     objective: str
 
 
@@ -22,8 +20,6 @@ PROJECT_PIPELINE = (
         key="intake",
         agent_slug="project-manager",
         title="Приём и уточнение задачи",
-        stage_numbers=(1,),
-        completed_stage_numbers=(1,),
         objective=(
             "Изучи описание проекта, уточни цель, пользователей, сценарии, ограничения и "
             "критерии приёмки. Если GitHub Repository не указан, самостоятельно создай приватный "
@@ -36,8 +32,6 @@ PROJECT_PIPELINE = (
         key="architecture",
         agent_slug="architect",
         title="Анализ требований и архитектуры",
-        stage_numbers=(2,),
-        completed_stage_numbers=(2,),
         objective=(
             "Используя постановку Project Manager, изучи проект и подготовь техническое "
             "решение: компоненты, потоки данных, затрагиваемые файлы, совместимость, риски и "
@@ -49,8 +43,6 @@ PROJECT_PIPELINE = (
         key="planning",
         agent_slug="project-manager",
         title="Согласование и декомпозиция плана",
-        stage_numbers=(3, 4, 5),
-        completed_stage_numbers=(3, 4, 5),
         objective=(
             "Объедини постановку и архитектурное решение в исполнимый план. "
             "Разбей работу на последовательные задачи, задай критерии готовности, "
@@ -62,8 +54,6 @@ PROJECT_PIPELINE = (
         key="implementation",
         agent_slug="developer",
         title="Разработка и контроль выполнения",
-        stage_numbers=(6,),
-        completed_stage_numbers=(6,),
         objective=(
             "Реализуй согласованный Project Manager план. Изучи AGENTS.md и существующий стиль, "
             "внеси изменения, добавь тесты, запусти проверки, создай commit и отправь рабочую "
@@ -75,8 +65,6 @@ PROJECT_PIPELINE = (
         key="review",
         agent_slug="reviewer",
         title="Проверка изменений",
-        stage_numbers=(7,),
-        completed_stage_numbers=(),
         objective=(
             "Проведи независимое ревью изменений последнего commit относительно постановки "
             "и плана. Проверь корректность, безопасность, граничные случаи и тесты. "
@@ -88,8 +76,6 @@ PROJECT_PIPELINE = (
         key="testing",
         agent_slug="tester",
         title="Тестирование и проверка качества",
-        stage_numbers=(7,),
-        completed_stage_numbers=(7,),
         objective=(
             "Проведи QA по критериям приёмки и результатам ревью. Изучи инструкции репозитория, "
             "выбери и запусти подходящие автоматические проверки. Не исправляй код. Укажи "
@@ -101,8 +87,6 @@ PROJECT_PIPELINE = (
         key="release",
         agent_slug="release",
         title="Итоговый отчёт и подготовка релиза",
-        stage_numbers=(8,),
-        completed_stage_numbers=(8,),
         objective=(
             "Подготовь итоговый отчёт: что сделано, результаты ревью и тестирования, рабочая "
             "ветка и последний commit SHA, ограничения и следующий шаг. Не изменяй основную "

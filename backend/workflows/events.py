@@ -10,10 +10,10 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 from django.utils import timezone
-from projects.models import Project, ProjectStage, ProjectTask
+from projects.models import Project, ProjectTask
 
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
-from workflows.pipeline import PROJECT_PIPELINE_BY_KEY, PROJECT_PIPELINE_KEYS
+from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
+from workflows.pipeline import PROJECT_PIPELINE_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -129,43 +129,6 @@ def _schedule_project_dispatch() -> None:
         dispatch_project_workflows.delay()
     except Exception:
         logger.exception("Unable to schedule the next project workflow step")
-
-
-def _sync_project_stages(step: WorkflowStep, target_status: str, message: str) -> None:
-    """Reflect a workflow employee step on its corresponding project stages."""
-    spec = PROJECT_PIPELINE_BY_KEY.get(step.key)
-    if step.run.project_id is None or spec is None:
-        return
-
-    now = timezone.now()
-    stages = ProjectStage.objects.select_for_update().filter(
-        project_id=step.run.project_id,
-        number__in=spec.stage_numbers,
-    )
-    for stage in stages:
-        if target_status == WorkflowStep.Status.RUNNING:
-            if stage.status != ProjectStage.Status.COMPLETED:
-                stage.status = ProjectStage.Status.IN_PROGRESS
-                if stage.started_at is None:
-                    stage.started_at = now
-        elif target_status == WorkflowStep.Status.SUCCEEDED:
-            if stage.number in spec.completed_stage_numbers:
-                stage.status = ProjectStage.Status.COMPLETED
-                stage.finished_at = now
-        elif target_status == WorkflowStep.Status.FAILED:
-            stage.status = ProjectStage.Status.BLOCKED
-        else:
-            continue
-        stage.last_message = message[:2000]
-        stage.save(
-            update_fields=(
-                "status",
-                "started_at",
-                "finished_at",
-                "last_message",
-                "updated_at",
-            )
-        )
 
 
 def _sync_project_task_status(step: WorkflowStep) -> None:
@@ -339,7 +302,6 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         _update_run_status(run)
         _sync_project_task_status(step)
         if run.project_id:
-            _sync_project_stages(step, step.status, text)
             if step.status == WorkflowStep.Status.FAILED:
                 Project.objects.filter(pk=run.project_id).update(
                     status=Project.Status.ON_HOLD,
@@ -364,6 +326,163 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
         }
         transaction.on_commit(lambda: _broadcast_office_change(event_data))
         if run.project_id and step.status in TERMINAL_STEP_STATUSES:
+            transaction.on_commit(_schedule_project_dispatch)
+
+    return event
+
+
+def _update_task_run_status(run: WorkflowRun) -> None:
+    """Aggregate a run's status from its workflow tasks."""
+    statuses = list(run.tasks.values_list("status", flat=True))
+    if not statuses:
+        status = WorkflowRun.Status.QUEUED
+    elif WorkflowTask.Status.FAILED in statuses:
+        status = WorkflowRun.Status.FAILED
+    elif all(value == WorkflowTask.Status.CANCELLED for value in statuses):
+        status = WorkflowRun.Status.CANCELLED
+    elif any(
+        value in (WorkflowTask.Status.REVIEW, WorkflowTask.Status.WAITING) for value in statuses
+    ):
+        status = WorkflowRun.Status.WAITING
+    elif all(value == WorkflowTask.Status.SUCCEEDED for value in statuses):
+        status = WorkflowRun.Status.SUCCEEDED
+    elif WorkflowTask.Status.RUNNING in statuses:
+        status = WorkflowRun.Status.RUNNING
+    else:
+        status = WorkflowRun.Status.QUEUED
+
+    if run.status != status:
+        run.status = status
+        run.save(update_fields=("status", "updated_at"))
+
+
+def record_workflow_task_event(  # noqa: PLR0912, PLR0913, PLR0915
+    *,
+    task_id: UUID | str,
+    source: str,
+    event_type: str,
+    message: str = "",
+    payload: dict[str, Any] | None = None,
+    external_id: str | None = None,
+    expected_worker_id: str | None = None,
+    allow_worker_takeover: bool = False,
+) -> WorkflowEvent:
+    """Persist an event, update its workflow task, and notify office clients."""
+    event_payload = dict(payload or {})
+    with transaction.atomic():
+        task = (
+            WorkflowTask.objects.select_for_update(of=("self", "agent", "run"))
+            .select_related("agent", "run", "project")
+            .get(pk=task_id)
+        )
+
+        if external_id:
+            existing = WorkflowEvent.objects.filter(source=source, external_id=external_id).first()
+            if existing:
+                return existing
+
+        if expected_worker_id:
+            if allow_worker_takeover:
+                if task.status in TERMINAL_STEP_STATUSES:
+                    raise WorkerLeaseLost("Задача уже завершена.", code="step_terminal")
+                task.worker_id = expected_worker_id
+            elif task.worker_id != expected_worker_id:
+                raise WorkerLeaseLost("Worker больше не владеет этой задачей.")
+
+        text = message or str(
+            event_payload.get("message") or EVENT_MESSAGES.get(event_type, event_type)
+        )
+        target_status = EVENT_STATUS.get(event_type)
+        result_text = event_payload.get("result")
+
+        event = WorkflowEvent.objects.create(
+            task=task,
+            source=source,
+            event_type=event_type,
+            message=text,
+            payload=event_payload,
+            external_id=external_id,
+        )
+
+        update_fields = set()
+        if expected_worker_id:
+            if target_status in TERMINAL_STEP_STATUSES:
+                task.worker_id = ""
+                update_fields.add("worker_id")
+            else:
+                task.heartbeat_at = timezone.now()
+                update_fields.add("heartbeat_at")
+                if allow_worker_takeover:
+                    update_fields.add("worker_id")
+        if target_status and task.status not in TERMINAL_STEP_STATUSES:
+            task.status = target_status
+            update_fields.add("status")
+            if (
+                target_status in (WorkflowTask.Status.RUNNING, WorkflowTask.Status.REVIEW)
+                and task.started_at is None
+            ):
+                task.started_at = timezone.now()
+                update_fields.add("started_at")
+            if target_status in TERMINAL_STEP_STATUSES:
+                task.finished_at = timezone.now()
+                update_fields.add("finished_at")
+
+        if message or event_payload.get("message"):
+            task.last_message = text
+            update_fields.add("last_message")
+        if event_type == "dsh.completed" and isinstance(result_text, str):
+            task.result = result_text[:20000]
+            update_fields.add("result")
+        if source == WorkflowEvent.Source.CELERY and event_payload.get("task_id"):
+            task.celery_task_id = str(event_payload["task_id"])
+            update_fields.add("celery_task_id")
+        if source == WorkflowEvent.Source.DSH and event_payload.get("session_id"):
+            task.dsh_session_id = str(event_payload["session_id"])
+            update_fields.add("dsh_session_id")
+
+        if update_fields:
+            update_fields.add("updated_at")
+            task.save(update_fields=tuple(update_fields))
+
+        if task.run_id:
+            run = WorkflowRun.objects.select_for_update().get(pk=task.run_id)
+            _update_task_run_status(run)
+        if task.project_id:
+            if task.status == WorkflowTask.Status.FAILED:
+                Project.objects.filter(pk=task.project_id).update(
+                    status=Project.Status.ON_HOLD,
+                    updated_at=timezone.now(),
+                )
+            elif task.status == WorkflowTask.Status.RUNNING:
+                Project.objects.filter(pk=task.project_id).update(
+                    status=Project.Status.ACTIVE,
+                    updated_at=timezone.now(),
+                )
+            elif (
+                task.status == WorkflowTask.Status.SUCCEEDED
+                and not WorkflowTask.objects.filter(
+                    project_id=task.project_id,
+                    status__in=(
+                        WorkflowTask.Status.QUEUED,
+                        WorkflowTask.Status.RUNNING,
+                        WorkflowTask.Status.REVIEW,
+                        WorkflowTask.Status.WAITING,
+                    ),
+                ).exists()
+            ):
+                Project.objects.filter(pk=task.project_id).update(
+                    status=Project.Status.COMPLETED,
+                    updated_at=timezone.now(),
+                )
+
+        event_data = {
+            "id": str(event.pk),
+            "agent": task.agent.name if task.agent_id else "",
+            "message": event.message,
+            "created_at": event.created_at.isoformat(),
+        }
+        transaction.on_commit(lambda: _broadcast_office_change(event_data))
+        if task.status in TERMINAL_STEP_STATUSES:
             transaction.on_commit(_schedule_project_dispatch)
 
     return event
