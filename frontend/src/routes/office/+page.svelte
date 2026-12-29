@@ -31,12 +31,17 @@
     source_label: string;
     created_at: string;
   };
+  type OfficeProject = { id: string; name: string };
   type OfficeSnapshot = {
+    projects: OfficeProject[];
+    selected_project: OfficeProject | null;
     agents: Agent[];
     events: OfficeEvent[];
     counts: { total: number; working: number; review: number; idle: number };
   };
 
+  let projects = $state<OfficeProject[]>([]);
+  let selectedProjectId = $state("");
   let agents = $state<Agent[]>([]);
   let events = $state<OfficeEvent[]>([]);
   let activeFilter: "all" | AgentState = $state("all");
@@ -47,6 +52,9 @@
   let loadError = $state("");
   let chatMessagesElement: HTMLDivElement | undefined;
 
+  const selectedProject: OfficeProject | undefined = $derived(
+    projects.find((project) => project.id === selectedProjectId)
+  );
   const selectedAgent: Agent | undefined = $derived(
     agents.find((agent) => agent.id === selectedAgentId)
   );
@@ -80,7 +88,10 @@
       : true;
 
     try {
-      const response = await fetch("/api/v1/office/", {
+      const query = selectedProjectId
+        ? "?project_id=" + encodeURIComponent(selectedProjectId)
+        : "";
+      const response = await fetch("/api/v1/office/" + query, {
         headers: { Accept: "application/json" },
         cache: "no-store"
       });
@@ -89,6 +100,10 @@
       }
 
       const snapshot: OfficeSnapshot = await response.json();
+      projects = snapshot.projects ?? [];
+      if (!selectedProjectId && snapshot.selected_project) {
+        selectedProjectId = snapshot.selected_project.id;
+      }
       agents = snapshot.agents;
       events = snapshot.events.reverse();
       if (!agents.some((agent) => agent.id === selectedAgentId)) {
@@ -104,6 +119,17 @@
     } finally {
       isLoading = false;
     }
+  }
+
+  function changeProject(projectId: string): void {
+    if (!projectId || projectId === selectedProjectId) {
+      return;
+    }
+    selectedProjectId = projectId;
+    activeFilter = "all";
+    selectedAgentId = null;
+    zoom = 1;
+    void refreshOffice();
   }
 
   function selectAgent(id: AgentId): void {
@@ -203,7 +229,7 @@
 </script>
 
 <svelte:head>
-  <title>Офис разработки — Agent Forge</title>
+  <title>{selectedProject ? selectedProject.name + " — Офис Agent Forge" : "Офис разработки — Agent Forge"}</title>
   <meta name="description" content="План офиса Agent Forge с текущими состояниями AI-сотрудников и workflow." />
 </svelte:head>
 
@@ -213,7 +239,23 @@
     <h1>Офис разработки</h1>
     <p>Рабочее пространство AI-команды: от архитектуры до подготовки релиза.</p>
   </div>
-  <span class="environment-badge live-badge" class:disconnected={!isConnected}><i></i> {isConnected ? "LIVE OFFICE" : "RECONNECTING"}</span>
+  <div class="office-heading-tools">
+    {#if projects.length}
+      <label class="project-switcher">
+        <span>ПРОЕКТ</span>
+        <select
+          aria-label="Выбрать проект"
+          value={selectedProjectId}
+          onchange={(event) => changeProject(event.currentTarget.value)}
+        >
+          {#each projects as project (project.id)}
+            <option value={project.id}>{project.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    <span class="environment-badge live-badge" class:disconnected={!isConnected}><i></i> {isConnected ? "LIVE OFFICE" : "RECONNECTING"}</span>
+  </div>
 </section>
 
 <section class="office-stats" aria-label="Состояние команды">
@@ -235,8 +277,7 @@
   <section class="panel floor-panel" aria-labelledby="floor-title">
     <div class="panel-heading">
       <div>
-        <h2 id="floor-title">План помещения</h2>
-        <p>Выберите рабочее место, чтобы посмотреть задачу сотрудника.</p>
+        <h2 id="floor-title">{selectedProject?.name ?? "Офис разработки"}</h2>
       </div>
       <div class="map-tools" aria-label="Масштаб плана">
         <button type="button" aria-label="Уменьшить" disabled={zoom <= 0.8} onclick={() => changeZoom(-0.1)}>−</button>
@@ -449,6 +490,9 @@
 </div>
 
 <style>
+  .office-heading-tools { display: flex; align-items: center; gap: 12px; }
+  .project-switcher { display: grid; gap: 4px; min-width: 190px; color: #849187; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
+  .project-switcher select { max-width: 280px; min-height: 34px; padding: 6px 30px 6px 10px; border: 1px solid #dfe7df; border-radius: 8px; color: #405748; background: #fff; font: 600 11px "Space Grotesk", sans-serif; }
   .office-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
   .stat-card { display: grid; gap: 7px; min-height: 104px; padding: 15px 17px; }
   .stat-card > span, .stat-card small { color: #849187; font-size: 11px; }
@@ -571,6 +615,9 @@
     .floor-svg { min-width: 720px; }
   }
   @media (max-width: 640px) {
+    .office-heading-tools { align-items: flex-end; flex-direction: column-reverse; gap: 8px; }
+    .project-switcher { min-width: 150px; }
+    .project-switcher select { max-width: 210px; }
     .office-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .stat-card { min-height: 88px; padding: 12px; }
     .panel-heading { align-items: flex-start; flex-direction: column; }
