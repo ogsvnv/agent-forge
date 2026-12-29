@@ -11,7 +11,7 @@ Agent Forge — прототип системы управления коман�
 1. Клонируйте репозиторий: `git clone https://github.com/ogsvnv/agent-forge.git`.
 2. Перейдите в каталог проекта и создайте настройки: `cp .env.example .env`.
 3. Сгенерируйте секрет: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
-4. Запишите его в `DJANGO_SECRET_KEY`, сгенерируйте отдельный `DSH_WORKER_API_TOKEN` той же командой и замените `POSTGRES_PASSWORD` в `.env`. Для запуска DSH задайте `DEEPSEEK_API_KEY`, `DSH_MODEL` и `GITHUB_SSH_PRIVATE_KEY`. Чтобы Project Manager мог автоматически создавать приватные GitHub-репозитории, задайте `GITHUB_TOKEN` с правом создания репозиториев (fine-grained token: `Administration: Read and write`). Токен наследуется процессом DSH и используется его GitHub CLI (gh); DSH Worker сам не вызывает GitHub API.
+4. Запишите его в `DJANGO_SECRET_KEY`, сгенерируйте отдельный `DSH_WORKER_API_TOKEN` той же командой и замените `POSTGRES_PASSWORD` в `.env`. Для запуска DSH задайте `DEEPSEEK_API_KEY`, `DSH_MODEL` и `GITHUB_SSH_PRIVATE_KEY`. Чтобы DSH мог автоматически создавать приватные GitHub-репозитории, задайте `GITHUB_TOKEN` с правом создания репозиториев (fine-grained token: `Administration: Read and write`). Токен наследуется процессом DSH и используется его GitHub CLI (gh); DSH Worker сам не вызывает GitHub API.
 5. Запустите: `docker compose up -d --build`.
 6. Откройте приложение и создайте первого администратора на странице `/setup`. Эта форма доступна только до создания первой учётной записи.
 
