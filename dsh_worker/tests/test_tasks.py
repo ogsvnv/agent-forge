@@ -170,11 +170,11 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
 
     patch_path = Path(harness_options["patches"][0])
     patch = patch_path.read_text(encoding="utf-8")
-    assert "provider: \"my-gateway\"" in patch
-    assert "api: \"openai-completions\"" in patch
-    assert "baseURL: \"https://gateway.example/v1\"" in patch
-    assert "apiKeyEnv: \"OPENAI_COMPAT_API_KEY\"" in patch
-    assert "maxTokensField: \"max_tokens\"" in patch
+    assert 'provider: "my-gateway"' in patch
+    assert 'api: "openai-completions"' in patch
+    assert 'baseURL: "https://gateway.example/v1"' in patch
+    assert 'apiKeyEnv: "OPENAI_COMPAT_API_KEY"' in patch
+    assert 'maxTokensField: "max_tokens"' in patch
     assert "maxTokens: 4096" in patch
     assert "contextWindow: 131072" in patch
 

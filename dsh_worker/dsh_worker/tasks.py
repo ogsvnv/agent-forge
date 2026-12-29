@@ -80,9 +80,7 @@ EXECUTION_STATUSES = frozenset({"running", "completed"})
 
 DSH_MESSAGES_PROTOCOL = "messages"
 DSH_OPENAI_COMPAT_PROTOCOL = "openai-completions"
-SUPPORTED_DSH_API_PROTOCOLS = frozenset(
-    {DSH_MESSAGES_PROTOCOL, DSH_OPENAI_COMPAT_PROTOCOL}
-)
+SUPPORTED_DSH_API_PROTOCOLS = frozenset({DSH_MESSAGES_PROTOCOL, DSH_OPENAI_COMPAT_PROTOCOL})
 OPENAI_COMPAT_PLUGIN = "@deepseek-ai/dsh-llm-pi-ai@0.3.0-rc.2"
 OPENAI_COMPAT_MAX_TOKENS_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
 
@@ -215,14 +213,10 @@ def _prepare_openai_compat_patch(
 
     api_key_env = "OPENAI_COMPAT_API_KEY" if os.getenv("OPENAI_COMPAT_API_KEY", "").strip() else ""
 
-    max_tokens_field = os.getenv(
-        "DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens"
-    ).strip()
+    max_tokens_field = os.getenv("DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens").strip()
     if max_tokens_field not in OPENAI_COMPAT_MAX_TOKENS_FIELDS:
         supported = ", ".join(sorted(OPENAI_COMPAT_MAX_TOKENS_FIELDS))
-        raise RuntimeError(
-            f"DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD must be one of: {supported}"
-        )
+        raise RuntimeError(f"DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD must be one of: {supported}")
 
     model_config: dict[str, Any] = {
         "id": str(harness_options["model"]),
