@@ -19,6 +19,7 @@ def report_event(  # noqa: PLR0913
     message: str,
     event_id: str,
     payload: dict[str, Any] | None = None,
+    kind: str = "step",
 ) -> None:
     """Persist a lifecycle event through Django's authenticated JSON API."""
     _client().send_event(
@@ -28,9 +29,10 @@ def report_event(  # noqa: PLR0913
         message=message,
         event_id=event_id,
         payload=payload,
+        kind=kind,
     )
 
 
-def report_heartbeat(*, step_id: str, worker_id: str) -> None:
+def report_heartbeat(*, step_id: str, worker_id: str, kind: str = "step") -> None:
     """Refresh the current worker heartbeat without adding a chat event."""
-    _client().heartbeat(step_id=step_id, worker_id=worker_id)
+    _client().heartbeat(step_id=step_id, worker_id=worker_id, kind=kind)
