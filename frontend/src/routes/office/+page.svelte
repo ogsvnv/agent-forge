@@ -509,7 +509,6 @@
 
   .office-side { display: grid; gap: 15px; }
 
-
   .chat-heading { min-height: 65px; }
   .chat-live { display: inline-flex; align-items: center; gap: 6px; color: #2d7955; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
   .chat-live i { width: 6px; height: 6px; border-radius: 50%; background: #58a879; }
@@ -559,7 +558,6 @@
     .map-viewport { padding: 6px; }
     .map-hint { display: none; }
   }
-
 
   @media (min-width: 1200px) {
     .page-heading {
@@ -687,10 +685,6 @@
       font-size: 12px;
     }
 
-
-
-
-
     .chat-history {
       max-height: 660px;
     }
@@ -734,23 +728,6 @@
     .office-side {
       gap: 18px;
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     .chat-heading {
       min-height: 80px;
