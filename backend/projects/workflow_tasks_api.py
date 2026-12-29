@@ -274,7 +274,7 @@ def workflow_task_detail(request, project_id, task_id):  # noqa: PLR0911, PLR091
         updates["base_branch"] = base_branch
     agent = None
     if "agent_id" in payload:
-        agent, error = _resolve_agent(payload)
+        agent, error = _resolve_agent(payload, project)
         if error is not None:
             return error
         updates["agent"] = agent

@@ -3,10 +3,9 @@
 import json
 from http import HTTPStatus
 
+from accounts.decorators import api_login_required
 from agents.models import AgentProfile
 from django.db import transaction
-
-from accounts.decorators import api_login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods

@@ -151,6 +151,29 @@ class WorkflowTaskApiTests(TestCase):
             ["In project"],
         )
 
+    def test_patch_rejects_employee_outside_project_team(self):
+        task = self.post(
+            self.list_url,
+            {"title": "Editable", "agent_id": "workflow-developer"},
+        ).json()["task"]
+        outsider = AgentProfile.objects.create(
+            slug="workflow-outsider-patch",
+            name="Внешний сотрудник",
+            initials="ВС",
+            role="QA",
+            is_hired=True,
+        )
+        detail_url = reverse(
+            "project-workflow-task-detail",
+            args=(self.project.pk, task["id"]),
+        )
+
+        response = self.patch(detail_url, {"agent_id": outsider.slug})
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        task_record = WorkflowTask.objects.get(pk=task["id"])
+        self.assertEqual(task_record.agent, self.agent)
+
     def test_patch_queued_task(self):
         task = self.post(
             self.list_url,

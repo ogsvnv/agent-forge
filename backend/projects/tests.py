@@ -153,8 +153,6 @@ class ProjectApiTests(TestCase):
         self.assertTrue(AgentProfile.objects.filter(slug="project-manager").exists())
 
 
-
-
     def test_project_creation_assigns_only_selected_team_members(self):
         developer = AgentProfile.objects.create(
             slug="project-team-developer",
