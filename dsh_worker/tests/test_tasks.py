@@ -9,6 +9,7 @@ import pytest
 from dsh_worker import tasks
 
 TIME_LIMIT_GRACE_SECONDS = 60
+OPENAI_COMPAT_MAX_TOKENS = 4096
 
 
 def test_execution_state_is_written_atomically_and_read_back(tmp_path):
@@ -145,14 +146,14 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
         model="gateway-model",
         provider=None,
         base_url=None,
-        max_tokens=4096,
+        max_tokens=OPENAI_COMPAT_MAX_TOKENS,
         reasoning_effort=None,
     )
 
     assert result == "done"
     assert harness_options["provider"] == "my-gateway"
     assert harness_options["model"] == "gateway-model"
-    assert harness_options["max_tokens"] == 4096
+    assert harness_options["max_tokens"] == OPENAI_COMPAT_MAX_TOKENS
     assert "base_url" not in harness_options
     assert "api_key" not in harness_options
     assert len(install_calls) == 1

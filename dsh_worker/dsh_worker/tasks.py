@@ -275,19 +275,16 @@ def _prepare_openai_compat_patch(
     return patch_path
 
 
-def _run_dsh(  # noqa: PLR0913
+def _build_dsh_harness_options(  # noqa: PLR0913
     *,
     dsh_home: Path,
     workspace: Path,
-    session_id: str,
-    prompt: str,
-    resume: bool,
     model: str | None,
     provider: str | None,
     base_url: str | None,
     max_tokens: int | None,
     reasoning_effort: str | None,
-) -> str:
+) -> dict[str, Any]:
     profile = os.getenv("DSH_PROFILE", "sdk")
     api_protocol = os.getenv("DSH_API_PROTOCOL", DSH_MESSAGES_PROTOCOL).strip().lower()
     if api_protocol not in SUPPORTED_DSH_API_PROTOCOLS:
@@ -329,6 +326,31 @@ def _run_dsh(  # noqa: PLR0913
     if reasoning_effort:
         harness_options["reasoning_effort"] = reasoning_effort
 
+    return harness_options
+
+
+def _run_dsh(  # noqa: PLR0913
+    *,
+    dsh_home: Path,
+    workspace: Path,
+    session_id: str,
+    prompt: str,
+    resume: bool,
+    model: str | None,
+    provider: str | None,
+    base_url: str | None,
+    max_tokens: int | None,
+    reasoning_effort: str | None,
+) -> str:
+    harness_options = _build_dsh_harness_options(
+        dsh_home=dsh_home,
+        workspace=workspace,
+        model=model,
+        provider=provider,
+        base_url=base_url,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+    )
     permission_mode = _get_dsh_permission_mode()
     with DeepSeekHarness(**harness_options) as harness:
         if resume:
