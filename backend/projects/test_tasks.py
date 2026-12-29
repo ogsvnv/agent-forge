@@ -309,6 +309,7 @@ class ProjectTaskApiTests(TestCase):
 
     def test_regular_task_persists_repository_metadata_to_its_project(self):
         project = Project.objects.create(name="Проект без репозитория")
+        project.team_members.add(self.executor)
         response = self._create_task(project_id=str(project.pk))
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         step = ProjectTask.objects.get().workflow_step
@@ -341,6 +342,7 @@ class ProjectTaskApiTests(TestCase):
             repository_url="https://github.com/ogsvnv/original-project",
             default_branch="develop",
         )
+        project.team_members.add(self.executor)
         response = self._create_task(project_id=str(project.pk))
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         step = ProjectTask.objects.get().workflow_step
