@@ -32,6 +32,7 @@ def enqueue_dsh_execution(  # noqa: PLR0913
     *,
     step_id: str,
     prompt: str,
+    project_id: str | None = None,
     model: str | None = None,
     provider: str | None = None,
     base_url: str | None = None,
@@ -46,6 +47,7 @@ def enqueue_dsh_execution(  # noqa: PLR0913
         kwargs={
             "step_id": str(step_id),
             "prompt": prompt,
+            "project_id": str(project_id) if project_id else None,
             "model": model,
             "provider": provider,
             "base_url": base_url,

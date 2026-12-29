@@ -206,6 +206,34 @@ def test_task_only_prepares_workspace_and_relays_dsh_result(tmp_path, monkeypatc
     assert report_event.call_args_list[-1].kwargs["payload"]["result"] == result["result"]
 
 
+def test_project_tasks_reuse_a_persistent_workspace_and_project_lock(tmp_path, monkeypatch):
+    step_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    workspace = workspaces / "projects" / project_id
+    workspace.mkdir(parents=True)
+    marker = workspace / "existing-project-file.txt"
+    marker.write_text("keep this file", encoding="utf-8")
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+
+    with (
+        patch("dsh_worker.tasks._run_dsh", return_value="Задание завершено.") as run_dsh,
+        patch("dsh_worker.tasks.report_event"),
+    ):
+        result = tasks.execute_workflow_step(
+            step_id=step_id,
+            project_id=project_id,
+            prompt="Continue work in the existing project.",
+        )
+
+    assert result["workspace"] == str(workspace)
+    assert run_dsh.call_args.kwargs["workspace"] == workspace
+    assert marker.read_text(encoding="utf-8") == "keep this file"
+    assert (workspaces / f".project-{project_id}.lock").exists()
+    assert (workspaces / ".state" / f"{step_id}.json").exists()
+
+
 def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
     """Simulate a DSH call that checks API access and answers OK."""
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(tmp_path / "workspaces"))
@@ -255,9 +283,12 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     workspaces = tmp_path / "workspaces"
     dsh_home = tmp_path / "dsh-home"
     workspace = workspaces / step_id
+    project_workspace = workspaces / "projects" / str(uuid.uuid4())
     session_home = dsh_home / step_id
     state_file = workspaces / ".state" / f"{step_id}.json"
     workspace.mkdir(parents=True)
+    project_workspace.mkdir(parents=True)
+    (project_workspace / "README.md").write_text("persistent", encoding="utf-8")
     session_home.mkdir(parents=True)
     state_file.parent.mkdir()
     (workspace / ".git").mkdir()
@@ -282,6 +313,8 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
 
     acknowledge.assert_called_once_with([step_id])
     assert not workspace.exists()
+    assert project_workspace.exists()
+    assert (project_workspace / "README.md").read_text(encoding="utf-8") == "persistent"
     assert not session_home.exists()
     assert not state_file.exists()
 

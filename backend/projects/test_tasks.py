@@ -119,6 +119,7 @@ class ProjectTaskApiTests(TestCase):
             self.assertEqual(dispatch_ready_project_steps(), 1)
 
         self.assertEqual(enqueue.call_args.kwargs["step_id"], str(step.pk))
+        self.assertEqual(enqueue.call_args.kwargs["project_id"], str(project.pk))
         self.assertIn(self.executor.instructions, enqueue.call_args.kwargs["prompt"])
         self.assertIn("Подготовить отчёт", enqueue.call_args.kwargs["prompt"])
         task.refresh_from_db()
@@ -274,6 +275,68 @@ class ProjectTaskApiTests(TestCase):
             WorkflowStep.objects.exclude(celery_task_id="").count(),
             2,
         )
+
+    @override_settings(DSH_SLOT=2)
+    def test_dispatcher_serializes_tasks_for_the_same_project_workspace(self):
+        project = Project.objects.create(name="Общий проект")
+        first = self._create_task(project_id=str(project.pk))
+        second = self._create_task(
+            project_id=str(project.pk),
+            title="Вторая задача того же проекта",
+            position_id=self.other_position.pk,
+            executor_id=self.other_executor.slug,
+        )
+        self.assertEqual(first.status_code, HTTPStatus.CREATED)
+        self.assertEqual(second.status_code, HTTPStatus.CREATED)
+
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            side_effect=lambda **kwargs: kwargs["task_id"],
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+            self.assertEqual(enqueue.call_count, 1)
+            self.assertEqual(enqueue.call_args.kwargs["project_id"], str(project.pk))
+
+            first_step = WorkflowStep.objects.get(task_id=first.json()["task"]["id"])
+            self.assertEqual(dispatch_ready_project_steps(), 0)
+            record_workflow_event(
+                step_id=first_step.pk,
+                source=WorkflowEvent.Source.DSH,
+                event_type="dsh.completed",
+                message="Первая задача завершена.",
+                external_id="project-workspace-first-completed",
+            )
+
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+            self.assertEqual(enqueue.call_count, 2)
+
+    def test_regular_task_persists_repository_metadata_to_its_project(self):
+        project = Project.objects.create(name="Проект без репозитория")
+        response = self._create_task(project_id=str(project.pk))
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        step = ProjectTask.objects.get().workflow_step
+
+        result = (
+            "Репозиторий создан.\n<!-- AGENT_FORGE_RESULT: "
+            '{"repository_url": "https://github.com/ogsvnv/new-project", '
+            '"default_branch": "main", "branch": "agent-forge/task", '
+            '"commit_sha": "commit-456"} -->'
+        )
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Задание завершено.",
+            payload={"result": result},
+            external_id="regular-task-created-repository",
+        )
+
+        project.refresh_from_db()
+        self.assertEqual(
+            project.repository_url,
+            "https://github.com/ogsvnv/new-project",
+        )
+        self.assertEqual(project.default_branch, "main")
 
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)

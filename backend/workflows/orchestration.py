@@ -148,20 +148,19 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             "",
             "РАБОТА С GITHUB И GIT:",
             (
-                "6. Репозиторий ещё не создан. Ты Project Manager. В текущей пустой рабочей "
-                "директории создай README.md, затем выполни git init -b main, настрой локальные "
-                "git user.name и user.email, создай первый commit. После этого создай приватный "
-                "репозиторий через GitHub CLI: gh repo create <repo-name> --private --source=. "
-                "--remote=origin --push. Для авторизации используй уже доступный в окружении "
-                "GITHUB_TOKEN. Не печатай токен. Получи фактический URL репозитория "
-                "и default branch."
-                if not project.repository_url and spec.key == "intake"
-                else (
-                    f"6. Клонируй {project.repository_url or 'указанный GitHub repository'} "
-                    f"в текущую пустую рабочую директорию из ветки {base_branch}."
-                    if project.repository_url
-                    else "6. Репозиторий не указан. Не выдумывай URL; сообщи о блокере."
-                )
+                "6. Используй постоянную рабочую директорию проекта. Сначала проверь "
+                "git rev-parse --show-toplevel, git status --short --branch и git remote -v. "
+                "Если в каталоге уже есть .git, используй эту рабочую копию и не клонируй "
+                "репозиторий повторно. Проверь, что origin соответствует URL репозитория, "
+                "указанному выше. Если .git отсутствует и URL репозитория указан, клонируй "
+                "его в текущий каталог только при условии, что каталог пуст. Если каталог "
+                "не пуст, не перезаписывай его и сообщи о блокере. Если .git и URL отсутствуют "
+                "на этапе intake, проверь доступ через gh auth status; при успешной авторизации "
+                "создай приватный репозиторий: подготовь README.md, выполни git init -b main, "
+                "создай первый commit и используй gh repo create <repo-name> --private "
+                "--source=. --remote=origin --push. Имя репозитория сформируй из названия "
+                "проекта. Если origin уже существует, используй его вместо создания нового "
+                "репозитория. Токен не выводи."
             ),
             (
                 f"7. Создай рабочую ветку agent-forge/workflow-{step_id}. "
@@ -251,21 +250,40 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             "5. В конце дай краткий отчёт на русском языке: результат, проверки и блокеры.",
         ]
     )
-    if project is not None and project.repository_url:
+    if project is not None:
         lines.extend(
             [
                 "",
-                "РАБОТА С РЕПОЗИТОРИЕМ:",
-                "Если задание требует работы с кодом или файлами проекта, клонируй указанный "
-                "репозиторий в текущую рабочую директорию из ветки-основы.",
-                f"Если вносишь изменения, создай ветку agent-forge/task-{step_id}; не изменяй "
-                "ветку-основу.",
-                "Архитектурные, аналитические, проверочные и ревью-задания выполняй только "
-                "на чтение, без создания ветки и commits, если реализация прямо не требуется.",
-                "При реализации выполни релевантные проверки, создай commit и отправь рабочую "
-                "ветку в GitHub. Не создавай искусственные изменения.",
-                "В отчёте укажи фактическую рабочую ветку и commit SHA; для read-only задачи — "
-                "ветку-основу и текущий commit SHA, если они проверены.",
+                "ПОСТОЯННАЯ РАБОЧАЯ КОПИЯ ПРОЕКТА:",
+                "Текущая рабочая директория привязана к проекту и сохраняется между заданиями. "
+                "Не создавай вложенный каталог проекта и не клонируй существующую копию повторно.",
+                "Перед работой проверь git status --short --branch, git rev-parse "
+                "--show-toplevel и git remote -v. Если .git уже существует, проверь origin "
+                "и используй эту копию. Если URL проекта задан, origin должен ему соответствовать; "
+                "при несовпадении не меняй remote автоматически и сообщи о блокере.",
+                (
+                    f"Если .git отсутствует и URL проекта задан "
+                    f"({normalize_github_repository_url(project.repository_url)}), "
+                    "клонируй репозиторий в текущую директорию только если она пуста."
+                    if project.repository_url
+                    else "Если .git и origin отсутствуют, проверь gh auth status и создай "
+                    "приватный GitHub-репозиторий из текущей директории через gh repo create. "
+                    "Подготовь README.md, выполни git init и первый commit; имя репозитория "
+                    "сформируй из названия проекта. Не создавай новый репозиторий, если origin "
+                    "уже существует."
+                ),
+                f"Ожидаемая базовая ветка: {base_branch}. Если рабочее дерево чистое, "
+                "получи изменения через git fetch origin и обнови базовую ветку только "
+                "fast-forward способом. Если есть незакоммиченные изменения, не переключай "
+                "ветки и не перезаписывай файлы — сообщи о блокере.",
+                "Не используй git reset --hard, git clean и другие команды, удаляющие "
+                "незакоммиченные или неотслеживаемые файлы.",
+                f"Для изменений создай/возобнови ветку agent-forge/task-{step_id}; "
+                "не изменяй основную ветку. Для аналитики, ревью и QA работай на чтение "
+                "в ожидаемой ветке и не создавай commits, если реализация прямо не требуется.",
+                "При реализации выполни релевантные проверки, создай commit и отправь "
+                "рабочую ветку в GitHub. В отчёте укажи фактические repository URL, "
+                "основную ветку, рабочую ветку и commit SHA.",
             ]
         )
 
@@ -506,6 +524,26 @@ def _has_dsh_capacity(step_id: str) -> bool:
     return True
 
 
+def _has_project_workspace_capacity(step_id: str, project_id: str) -> bool:
+    """Prevent concurrent DSH sessions from writing to the same project workspace."""
+    occupied = (
+        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
+        .exclude(pk=step_id)
+        .exclude(celery_task_id="")
+        .filter(Q(run__project_id=project_id) | Q(task__project_id=project_id))
+        .exists()
+    )
+    if occupied:
+        logger.info(
+            "Project workspace %s is already assigned to another DSH step; "
+            "step %s remains queued",
+            project_id,
+            step_id,
+        )
+        return False
+    return True
+
+
 def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():
@@ -522,6 +560,11 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             project = step.run.project
             task = step.task
             if project is None and task is None:
+                return False
+            workspace_project = project or (task.project if task is not None else None)
+            if workspace_project and not _has_project_workspace_capacity(
+                str(step.pk), str(workspace_project.pk)
+            ):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
             if task is not None and (not agent.is_hired or not agent.is_active):
@@ -606,6 +649,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             task_id = enqueue_dsh_execution(
                 step_id=str(step.pk),
                 prompt=step.prompt,
+                project_id=str(workspace_project.pk) if workspace_project else None,
                 task_id=f"workflow-step-{step.pk}",
             )
             WorkflowStep.objects.filter(pk=step.pk, celery_task_id="").update(
