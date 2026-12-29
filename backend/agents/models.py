@@ -1,5 +1,6 @@
 """Persistent AI employee profiles and their manually managed tasks."""
 
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -39,6 +40,16 @@ class AgentProfile(models.Model):
     )
     duties = models.TextField(blank=True)
     instructions = models.TextField(blank=True)
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="agent_profile",
+    )
+    # Plaintext bearer token for the office chat API; issued by the
+    # issue_agent_chat_token command and passed to the agent in its prompt.
+    chat_api_token = models.CharField(max_length=64, blank=True, default="")
     avatar = models.FileField(upload_to="employee-avatars/", blank=True)
     avatar_url = models.URLField(max_length=500, blank=True)
     is_hired = models.BooleanField(default=False)

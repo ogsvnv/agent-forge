@@ -14,6 +14,7 @@ from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
 from workflows.orchestration import (
+    _build_workflow_task_prompt,
     _dispatch_step,
     create_workflow_task,
     dispatch_ready_project_steps,
@@ -611,6 +612,31 @@ class WorkflowTaskDispatchTests(TestCase):
             is_hired=True,
         )
         self.project = Project.objects.create(name="Task dispatch project")
+
+    def test_prompt_includes_chat_token_when_issued(self):
+        self.agent.chat_api_token = "agent-token-123"
+        self.agent.save(update_fields=("chat_api_token",))
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Token prompt",
+        )
+
+        prompt = _build_workflow_task_prompt(task)
+
+        self.assertIn("Authorization: Token agent-token-123", prompt)
+        self.assertIn("/api/v1/chat/messages/", prompt)
+
+    def test_prompt_omits_chat_token_when_not_issued(self):
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="No token prompt",
+        )
+
+        prompt = _build_workflow_task_prompt(task)
+
+        self.assertNotIn("Authorization: Token", prompt)
 
     @staticmethod
     def _enqueue(**kwargs):

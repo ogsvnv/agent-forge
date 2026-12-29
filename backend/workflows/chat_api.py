@@ -3,7 +3,7 @@
 import json
 from http import HTTPStatus
 
-from accounts.decorators import api_login_required
+from accounts.decorators import api_chat_authorization_required
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods
@@ -43,7 +43,7 @@ def _serialize_message(message: ChatMessage) -> dict:
     }
 
 
-@api_login_required
+@api_chat_authorization_required
 @require_http_methods(["POST"])
 def chat_message_create(request):
     """Create a chat message authored by the current user."""
@@ -59,7 +59,7 @@ def chat_message_create(request):
     return JsonResponse({"message": _serialize_message(message)}, status=HTTPStatus.CREATED)
 
 
-@api_login_required
+@api_chat_authorization_required
 @require_http_methods(["PATCH", "DELETE"])
 def chat_message_detail(request, message_id):
     """Edit or delete one chat message; only its author may do so."""

@@ -97,6 +97,22 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
     return fallback
 
 
+def _chat_token_lines(agent: AgentProfile) -> list[str]:
+    """Prompt section with the agent's office chat API token, when issued."""
+    if not agent.chat_api_token:
+        return []
+    base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
+    return [
+        "",
+        "ЧАТ ОФИСА (эндпойнт и токен для сообщений):",
+        f"POST {base_url}/api/v1/chat/messages/ с заголовком "
+        f"Authorization: Token {agent.chat_api_token} и JSON-телом "
+        '{"text": "текст сообщения"}.',
+        "Используй токен только для сообщений в чат офиса, не раскрывай его "
+        "в репозитории, коммитах и отчётах.",
+    ]
+
+
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -131,6 +147,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
                 "инструкции противоречит ему.",
             ]
         )
+    lines.extend(_chat_token_lines(agent))
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
         for previous in previous_steps:
@@ -253,6 +270,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
                 agent.instructions.strip(),
             ]
         )
+    lines.extend(_chat_token_lines(agent))
 
     lines.extend(
         [
@@ -734,6 +752,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
                 agent.instructions.strip(),
             ]
         )
+    lines.extend(_chat_token_lines(agent))
 
     dependencies = list(task.dependencies.all())
     if dependencies:
