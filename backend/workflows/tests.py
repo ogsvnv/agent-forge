@@ -14,6 +14,7 @@ from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep
 from workflows.orchestration import (
+    _dispatch_step,
     dispatch_ready_project_steps,
     normalize_github_repository_url,
 )
@@ -300,6 +301,38 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             },
             external_id=f"pipeline:{step.pk}:completed",
         )
+
+    def test_independent_sessions_of_same_project_can_dispatch_in_parallel(self):
+        architect = AgentProfile.objects.get(slug="architect")
+        developer = AgentProfile.objects.get(slug="developer")
+        first = WorkflowStep.objects.create(
+            run=self.run,
+            agent=architect,
+            key="parallel-architect",
+            title="Analyze the repository",
+        )
+        second = WorkflowStep.objects.create(
+            run=self.run,
+            agent=developer,
+            key="parallel-developer",
+            title="Implement an independent change",
+        )
+
+        with (
+            self.settings(DSH_SLOT=2),
+            patch(
+                "workflows.orchestration.enqueue_dsh_execution",
+                side_effect=self._enqueue,
+            ) as enqueue,
+        ):
+            self.assertTrue(_dispatch_step(str(first.pk)))
+            self.assertTrue(_dispatch_step(str(second.pk)))
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertTrue(first.celery_task_id)
+        self.assertTrue(second.celery_task_id)
+        self.assertEqual(enqueue.call_count, 2)
 
     def test_project_waits_when_required_position_has_no_hired_employee(self):
         AgentProfile.objects.filter(slug="project-manager").update(is_hired=False)

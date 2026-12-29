@@ -537,6 +537,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             project, task = step.run.project, step.task
             if project is None and task is None:
                 return False
+            workspace_project = project or (task.project if task is not None else None)
             if not _has_dsh_capacity(step_id):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
