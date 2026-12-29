@@ -524,6 +524,7 @@ def _has_dsh_capacity(step_id: str) -> bool:
         return False
     return True
 
+
 def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():

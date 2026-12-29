@@ -429,9 +429,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     )
     # Resume in-flight sessions created before workspaces became session-scoped.
     preserve_legacy_workspace = (
-        state_file.exists()
-        and legacy_workspace.is_dir()
-        and not session_workspace.exists()
+        state_file.exists() and legacy_workspace.is_dir() and not session_workspace.exists()
     )
     workspace = legacy_workspace if preserve_legacy_workspace else session_workspace
     lock_path = (
