@@ -277,7 +277,7 @@ class ProjectTaskApiTests(TestCase):
         )
 
     @override_settings(DSH_SLOT=2)
-    def test_dispatcher_serializes_tasks_for_the_same_project_workspace(self):
+    def test_dispatcher_allows_parallel_tasks_for_the_same_project(self):
         project = Project.objects.create(name="Общий проект")
         first = self._create_task(project_id=str(project.pk))
         second = self._create_task(
@@ -293,22 +293,16 @@ class ProjectTaskApiTests(TestCase):
             "workflows.orchestration.enqueue_dsh_execution",
             side_effect=lambda **kwargs: kwargs["task_id"],
         ) as enqueue:
-            self.assertEqual(dispatch_ready_project_steps(), 1)
-            self.assertEqual(enqueue.call_count, 1)
-            self.assertEqual(enqueue.call_args.kwargs["project_id"], str(project.pk))
+            self.assertEqual(dispatch_ready_project_steps(), 2)
 
-            first_step = WorkflowStep.objects.get(task_id=first.json()["task"]["id"])
-            self.assertEqual(dispatch_ready_project_steps(), 0)
-            record_workflow_event(
-                step_id=first_step.pk,
-                source=WorkflowEvent.Source.DSH,
-                event_type="dsh.completed",
-                message="Первая задача завершена.",
-                external_id="project-workspace-first-completed",
-            )
-
-            self.assertEqual(dispatch_ready_project_steps(), 1)
-            self.assertEqual(enqueue.call_count, 2)
+        self.assertEqual(enqueue.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["project_id"] for call in enqueue.call_args_list],
+            [str(project.pk), str(project.pk)],
+        )
+        for response in (first, second):
+            step = WorkflowStep.objects.get(task_id=response.json()["task"]["id"])
+            self.assertTrue(step.celery_task_id)
 
     def test_regular_task_persists_repository_metadata_to_its_project(self):
         project = Project.objects.create(name="Проект без репозитория")
