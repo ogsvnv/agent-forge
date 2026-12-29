@@ -9,6 +9,7 @@
     repository_url: string;
     default_branch: string;
     status_label: string;
+    team_members: { id: string; name: string; role: string }[];
   };
 
   type WorkflowTask = {
@@ -40,11 +41,18 @@
   let newAgentId = $state("");
   let newBaseBranch = $state("");
   let newDependencyIds = $state<string[]>([]);
+  let selectedTeamMemberIds = $state<string[]>([]);
+  let isSavingTeam = $state(false);
+  let teamError = $state("");
+  let teamSaved = $state("");
   let createError = $state("");
   let isCreating = $state(false);
 
   const projectId = $derived(page.params.projectId ?? "");
   const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
+  const projectAgents = $derived(
+    hiredAgents.filter((agent) => project?.team_members.some((member) => member.id === agent.id))
+  );
 
   async function loadProject(id: string): Promise<void> {
     try {
@@ -57,6 +65,7 @@
       }
       const payload = (await response.json()) as { project: Project };
       project = payload.project;
+      selectedTeamMemberIds = (payload.project.team_members ?? []).map((agent) => agent.id);
       newBaseBranch = payload.project.default_branch || "main";
       loadError = "";
     } catch (error) {
@@ -95,6 +104,50 @@
       agents = payload.agents ?? [];
     } catch {
       /* Agent select stays empty when the list cannot be loaded. */
+    }
+  }
+
+  function csrfToken(): string {
+    const value = document.cookie
+      .split("; ")
+      .find((item) => item.startsWith("csrftoken="))
+      ?.split("=")[1];
+    return value ? decodeURIComponent(value) : "";
+  }
+
+  async function saveProjectTeam(): Promise<void> {
+    teamError = "";
+    teamSaved = "";
+    isSavingTeam = true;
+    try {
+      const token = csrfToken();
+      if (!token) {
+        throw new Error("Не найден CSRF-токен. Обновите страницу и повторите попытку.");
+      }
+      const response = await fetch("/api/v1/projects/" + projectId + "/", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": token
+        },
+        body: JSON.stringify({ team_member_ids: selectedTeamMemberIds })
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        project?: Project;
+        detail?: string;
+      };
+      if (!response.ok || !payload.project) {
+        throw new Error(payload.detail || "Не удалось сохранить команду проекта.");
+      }
+      project = payload.project;
+      selectedTeamMemberIds = payload.project.team_members.map((agent) => agent.id);
+      teamSaved = "Состав команды сохранён.";
+    } catch (caught) {
+      teamError = caught instanceof Error ? caught.message : "Ошибка сохранения команды.";
+    } finally {
+      isSavingTeam = false;
     }
   }
 
@@ -188,6 +241,46 @@
     </div>
   </section>
 
+  <section class="panel team-panel">
+    <div class="team-heading">
+      <div>
+        <h2>Команда проекта</h2>
+        <p>Состав сотрудников этого проекта. Один сотрудник может входить в несколько команд.</p>
+      </div>
+      <span>{selectedTeamMemberIds.length} выбрано</span>
+    </div>
+    {#if agents.length === 0}
+      <p class="team-empty">Загружаем сотрудников…</p>
+    {:else if hiredAgents.length === 0}
+      <p class="team-empty">Нанятых сотрудников пока нет.</p>
+    {:else}
+      <div class="team-grid">
+        {#each hiredAgents as agent (agent.id)}
+          <label class="team-option">
+            <input
+              type="checkbox"
+              checked={selectedTeamMemberIds.includes(agent.id)}
+              onchange={(event) => {
+                const checked = (event.currentTarget as HTMLInputElement).checked;
+                selectedTeamMemberIds = checked
+                  ? [...selectedTeamMemberIds, agent.id]
+                  : selectedTeamMemberIds.filter((id) => id !== agent.id);
+              }}
+            />
+            <span><strong>{agent.name}</strong><small>{agent.role}</small></span>
+          </label>
+        {/each}
+      </div>
+    {/if}
+    <div class="team-actions">
+      {#if teamError}<p class="form-error">{teamError}</p>{/if}
+      {#if teamSaved}<p class="team-saved">{teamSaved}</p>{/if}
+      <button type="button" disabled={isSavingTeam} onclick={() => void saveProjectTeam()}>
+        {isSavingTeam ? "Сохраняем…" : "Сохранить команду"}
+      </button>
+    </div>
+  </section>
+
   <section class="panel tasks-panel">
     <div class="tasks-heading">
       <h2>Workflow-задачи</h2>
@@ -228,7 +321,7 @@
           Сотрудник
           <select bind:value={newAgentId} required>
             <option value="" disabled>Выберите сотрудника</option>
-            {#each hiredAgents as agent (agent.id)}
+            {#each projectAgents as agent (agent.id)}
               <option value={agent.id}>{agent.name} — {agent.role}</option>
             {/each}
           </select>
@@ -285,6 +378,22 @@
   .state-panel.error { color: #a45e55; }
   .state-panel p { margin: 0 0 10px; }
   .state-panel a { color: #477456; font-weight: 650; }
+  .team-panel { margin-top: 20px; padding: 20px; }
+  .team-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .team-heading h2 { margin: 0; font-size: 15px; }
+  .team-heading p { margin: 6px 0 0; color: #87948a; font-size: 12px; }
+  .team-heading > span { flex: 0 0 auto; color: #54705d; font-size: 11px; font-weight: 650; }
+  .team-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+  .team-option { display: flex !important; align-items: center; gap: 8px; min-width: 0; padding: 9px; border: 1px solid #e5ece5; border-radius: 8px; background: #fbfcfa; }
+  .team-option input { width: auto; min-height: auto; flex: 0 0 auto; accent-color: #477456; }
+  .team-option span { display: grid; min-width: 0; gap: 3px; }
+  .team-option strong { overflow: hidden; color: #44564a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+  .team-option small { overflow: hidden; color: #9aa49c; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+  .team-empty { color: #87948a; font-size: 12px; }
+  .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+  .team-actions button { border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-size: 11px; font-weight: 650; }
+  .team-actions button:disabled { opacity: .6; }
+  .team-saved { margin: 0; color: #477456; font-size: 11px; }
   .tasks-panel { margin-top: 20px; padding: 20px; }
   .tasks-heading h2 { margin: 0; font-size: 15px; }
   .tasks-heading p { margin: 6px 0 0; color: #87948a; font-size: 12px; }
@@ -312,5 +421,6 @@
   }
   @media (max-width: 700px) {
     .overview-main { grid-template-columns: 1fr 1fr; }
+    .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
