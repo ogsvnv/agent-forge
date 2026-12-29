@@ -4,14 +4,17 @@ import fcntl
 import json
 import logging
 import os
+import re
 import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import uuid
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from celery.exceptions import SoftTimeLimitExceeded
 from deepseek_harness import DeepSeekHarness
@@ -28,10 +31,12 @@ if HEARTBEAT_INTERVAL_SECONDS <= 0:
     raise RuntimeError("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
 
 
-def _report_failure(
+def _report_failure(  # noqa: PLR0913
+    *,
     step_id: str,
     worker_id: str,
     task_id: str,
+    attempt_id: str,
     message: str,
     task: Any,
 ) -> None:
@@ -41,7 +46,7 @@ def _report_failure(
             step_id=step_id,
             event_type="dsh.failed",
             message=message,
-            event_id=f"{task_id}:{worker_id}:failed",
+            event_id=f"{task_id}:{attempt_id}:failed",
             worker_id=worker_id,
         )
     except WorkerApiError as exc:
@@ -72,6 +77,14 @@ if SOFT_TIME_LIMIT_SECONDS <= 0:
 HARD_TIME_LIMIT_SECONDS = SOFT_TIME_LIMIT_SECONDS + 60
 SUPPORTED_DSH_PERMISSION_MODES = frozenset({"read-only", "workspace-write", "danger-full-access"})
 EXECUTION_STATUSES = frozenset({"running", "completed"})
+
+DSH_MESSAGES_PROTOCOL = "messages"
+DSH_OPENAI_COMPAT_PROTOCOL = "openai-completions"
+SUPPORTED_DSH_API_PROTOCOLS = frozenset(
+    {DSH_MESSAGES_PROTOCOL, DSH_OPENAI_COMPAT_PROTOCOL}
+)
+OPENAI_COMPAT_PLUGIN = "@deepseek-ai/dsh-llm-pi-ai@0.3.0-rc.2"
+OPENAI_COMPAT_MAX_TOKENS_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
 
 
 def _get_dsh_max_tokens() -> int:
@@ -136,6 +149,130 @@ def _has_saved_dsh_data(dsh_home: Path) -> bool:
     return dsh_home.exists() and any(dsh_home.iterdir())
 
 
+def _ensure_openai_compat_plugin(dsh_home: Path, profile: str) -> None:
+    """Install the pinned pi-ai adapter into this isolated DSH profile once."""
+    marker = dsh_home / ".agent-forge-pi-ai-plugin"
+    marker_content = f"{profile}\n{OPENAI_COMPAT_PLUGIN}\n"
+    if marker.exists() and marker.read_text(encoding="utf-8") == marker_content:
+        return
+
+    environment = os.environ.copy()
+    environment["DSH_HOME"] = str(dsh_home)
+    try:
+        subprocess.run(
+            ["dsh", "plugin", "--profile", profile, "add", OPENAI_COMPAT_PLUGIN],
+            cwd=dsh_home,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            "Unable to install the OpenAI-compatible DSH adapter; "
+            "check npm access and the dsh-worker Node.js/pnpm installation"
+        ) from exc
+
+    marker.write_text(marker_content, encoding="utf-8")
+
+
+def _optional_positive_int(name: str) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive integer") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be a positive integer")
+    return value
+
+
+def _prepare_openai_compat_patch(
+    dsh_home: Path,
+    profile: str,
+    harness_options: dict[str, Any],
+    base_url: str | None,
+) -> Path:
+    """Build an invocation patch for an OpenAI Chat Completions provider."""
+    effective_base_url = base_url or os.getenv("DSH_PROVIDER_BASE_URL", "").strip()
+    parsed_url = urlsplit(effective_base_url)
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        raise RuntimeError(
+            "DSH_PROVIDER_BASE_URL must be an absolute http(s) URL for openai-completions"
+        )
+
+    provider_id = str(harness_options["provider"])
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", provider_id):
+        raise RuntimeError("OpenAI-compatible provider ID must use lowercase letters and hyphens")
+
+    api_key_env = os.getenv("DSH_PROVIDER_API_KEY_ENV", "OPENAI_COMPAT_API_KEY").strip()
+    if api_key_env and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
+        raise RuntimeError("DSH_PROVIDER_API_KEY_ENV must be a valid environment variable name")
+
+    max_tokens_field = os.getenv(
+        "DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD", "max_tokens"
+    ).strip()
+    if max_tokens_field not in OPENAI_COMPAT_MAX_TOKENS_FIELDS:
+        supported = ", ".join(sorted(OPENAI_COMPAT_MAX_TOKENS_FIELDS))
+        raise RuntimeError(
+            f"DSH_OPENAI_COMPAT_MAX_TOKENS_FIELD must be one of: {supported}"
+        )
+
+    model_config: dict[str, Any] = {
+        "id": str(harness_options["model"]),
+        "maxTokens": int(harness_options["max_tokens"]),
+    }
+    context_window = _optional_positive_int("DSH_MODEL_CONTEXT_WINDOW")
+    if context_window is not None:
+        model_config["contextWindow"] = context_window
+
+    _ensure_openai_compat_plugin(dsh_home, profile)
+
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    lines = [
+        "- insert:",
+        "    - id: agent-forge-openai-compatible-provider",
+        "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+        "      config:",
+        f"        provider: {quote(provider_id)}",
+        "        displayName: 'OpenAI Compatible'",
+        f"        api: {quote(DSH_OPENAI_COMPAT_PROTOCOL)}",
+        f"        baseURL: {quote(effective_base_url)}",
+    ]
+    if api_key_env:
+        lines.append(f"        apiKeyEnv: {quote(api_key_env)}")
+    lines.extend(
+        [
+            "        compat:",
+            f"          maxTokensField: {quote(max_tokens_field)}",
+            "        models:",
+            f"          - id: {quote(model_config['id'])}",
+            f"            maxTokens: {model_config['maxTokens']}",
+        ]
+    )
+    if context_window is not None:
+        lines.append(f"            contextWindow: {context_window}")
+
+    patch_path = dsh_home / ".agent-forge-openai-provider.patch.yml"
+    patch_content = "\n".join(lines) + "\n"
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=dsh_home,
+        prefix=".openai-provider.",
+        delete=False,
+    ) as temporary_file:
+        temporary_file.write(patch_content)
+        temporary_file.flush()
+        os.fsync(temporary_file.fileno())
+        temporary_path = Path(temporary_file.name)
+    os.replace(temporary_path, patch_path)
+    return patch_path
+
+
 def _run_dsh(  # noqa: PLR0913
     *,
     dsh_home: Path,
@@ -149,22 +286,44 @@ def _run_dsh(  # noqa: PLR0913
     max_tokens: int | None,
     reasoning_effort: str | None,
 ) -> str:
-    harness_options: dict[str, Any] = {
-        "provider": provider or os.getenv("DSH_PROVIDER", "deepseek-official"),
-        "model": model or os.getenv("DSH_MODEL", "deepseek-v4-flash"),
-        "cwd": str(workspace),
-        "dsh_home": str(dsh_home),
-        "profile": os.getenv("DSH_PROFILE", "sdk"),
-    }
-    effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-    if effective_base_url:
-        harness_options["base_url"] = effective_base_url
-    if api_key:
-        harness_options["api_key"] = api_key
+    profile = os.getenv("DSH_PROFILE", "sdk")
+    api_protocol = os.getenv("DSH_API_PROTOCOL", DSH_MESSAGES_PROTOCOL).strip().lower()
+    if api_protocol not in SUPPORTED_DSH_API_PROTOCOLS:
+        supported = ", ".join(sorted(SUPPORTED_DSH_API_PROTOCOLS))
+        raise RuntimeError(f"DSH_API_PROTOCOL must be one of: {supported}")
+
+    effective_model = model or os.getenv("DSH_MODEL", "deepseek-v4-flash")
     if max_tokens is None:
         max_tokens = _get_dsh_max_tokens()
-    harness_options["max_tokens"] = max_tokens
+    effective_provider = provider or (
+        os.getenv("DSH_OPENAI_COMPAT_PROVIDER", "openai-compatible")
+        if api_protocol == DSH_OPENAI_COMPAT_PROTOCOL
+        else os.getenv("DSH_PROVIDER", "deepseek-official")
+    )
+    harness_options: dict[str, Any] = {
+        "provider": effective_provider,
+        "model": effective_model,
+        "cwd": str(workspace),
+        "dsh_home": str(dsh_home),
+        "profile": profile,
+        "max_tokens": max_tokens,
+    }
+
+    if api_protocol == DSH_OPENAI_COMPAT_PROTOCOL:
+        patch_path = _prepare_openai_compat_patch(
+            dsh_home,
+            profile,
+            harness_options,
+            base_url,
+        )
+        harness_options["patches"] = (str(patch_path),)
+    else:
+        effective_base_url = base_url or os.getenv("DEEPSEEK_BASE_URL")
+        api_key = os.getenv("DEEPSEEK_API_KEY")
+        if effective_base_url:
+            harness_options["base_url"] = effective_base_url
+        if api_key:
+            harness_options["api_key"] = api_key
     if reasoning_effort:
         harness_options["reasoning_effort"] = reasoning_effort
 
@@ -224,6 +383,10 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     project_uuid = uuid.UUID(project_id) if project_id else None
     task_id = str(self.request.id or uuid.uuid4())
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{task_id}"[:120]
+    # Unique per attempt: task_id is deterministic per step and the pid can
+    # repeat after a container restart, so without this the backend
+    # idempotency check would swallow dsh.started and never grant the lease.
+    attempt_id = uuid.uuid4().hex[:12]
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
@@ -259,7 +422,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                 step_id=str(step_uuid),
                 event_type="dsh.started",
                 message="DSH начал выполнение задачи.",
-                event_id=f"{task_id}:{worker_id}:started",
+                event_id=f"{task_id}:{attempt_id}:started",
                 worker_id=worker_id,
                 payload={"session_id": session_id},
             )
@@ -315,7 +478,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
             step_id=str(step_uuid),
             event_type="dsh.completed",
             message=final_response[:500] or "DSH завершил задачу.",
-            event_id=f"{task_id}:{worker_id}:completed",
+            event_id=f"{task_id}:{attempt_id}:completed",
             worker_id=worker_id,
             payload=payload,
         )
@@ -336,20 +499,23 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
         raise
     except SoftTimeLimitExceeded:
         _report_failure(
-            str(step_uuid),
-            worker_id,
-            task_id,
-            "Этап превысил лимит времени; workspace и DSH-сессия сохранены для восстановления.",
-            self,
+            step_id=str(step_uuid),
+            worker_id=worker_id,
+            task_id=task_id,
+            attempt_id=attempt_id,
+            message="Этап превысил лимит времени; workspace и DSH-сессия сохранены "
+            "для восстановления.",
+            task=self,
         )
         raise
     except Exception as exc:
         _report_failure(
-            str(step_uuid),
-            worker_id,
-            task_id,
-            f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
-            self,
+            step_id=str(step_uuid),
+            worker_id=worker_id,
+            task_id=task_id,
+            attempt_id=attempt_id,
+            message=f"Ошибка DSH: {type(exc).__name__}: {exc}"[:500],
+            task=self,
         )
         raise
     finally:
