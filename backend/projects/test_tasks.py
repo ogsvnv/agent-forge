@@ -416,6 +416,27 @@ class ProjectTaskApiTests(TestCase):
             [self.executor.slug],
         )
 
+    def test_existing_task_can_be_edited_after_executor_leaves_project_team(self):
+        project = Project.objects.create(name="Проект с прежним исполнителем")
+        project.team_members.add(self.executor)
+        task = ProjectTask.objects.create(
+            project=project,
+            position=self.position,
+            executor=self.executor,
+            title="Существующая задача",
+        )
+        project.team_members.clear()
+
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"title": "Обновлённое название"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        task.refresh_from_db()
+        self.assertEqual(task.title, "Обновлённое название")
+
     def test_task_cannot_be_moved_to_project_without_its_executor(self):
         task = ProjectTask.objects.create(
             position=self.position,
