@@ -106,6 +106,8 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
 
 def test_github_credentials_scopes_key_file_and_token_to_execution(monkeypatch):
     execution_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
     monkeypatch.setenv("GITHUB_TOKEN", "previous-token")
     monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
