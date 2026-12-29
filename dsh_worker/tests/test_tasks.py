@@ -43,12 +43,12 @@ def test_invalid_execution_state_fails_closed(tmp_path, content):
 def test_saved_dsh_data_is_detected_without_removing_it(tmp_path):
     dsh_home = tmp_path / "dsh-home"
     dsh_home.mkdir()
-    assert not tasks._has_saved_dsh_data(dsh_home)
+    assert not tasks._has_saved_data(dsh_home)
 
     session_file = dsh_home / "session.jsonl"
     session_file.write_text("session", encoding="utf-8")
 
-    assert tasks._has_saved_dsh_data(dsh_home)
+    assert tasks._has_saved_data(dsh_home)
     assert session_file.read_text(encoding="utf-8") == "session"
 
 
@@ -126,6 +126,7 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
         return SimpleNamespace(returncode=0)
 
     dsh_home = tmp_path / "dsh-home"
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     monkeypatch.setenv("DSH_API_PROTOCOL", "openai-completions")
     monkeypatch.setenv("DSH_OPENAI_COMPAT_PROVIDER", "my-gateway")
     monkeypatch.setenv("DSH_PROVIDER_BASE_URL", "https://gateway.example/v1")
@@ -156,8 +157,9 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
     assert harness_options["max_tokens"] == OPENAI_COMPAT_MAX_TOKENS
     assert "base_url" not in harness_options
     assert "api_key" not in harness_options
-    assert len(install_calls) == 1
-    command, install_options = install_calls[0]
+    plugin_calls = [call for call in install_calls if call[0][:2] == ["dsh", "plugin"]]
+    assert len(plugin_calls) == 1
+    command, install_options = plugin_calls[0]
     assert command == [
         "dsh",
         "plugin",
@@ -190,7 +192,8 @@ def test_openai_completions_installs_adapter_only_once(tmp_path, monkeypatch):
     tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
     tasks._ensure_openai_compat_plugin(tmp_path, "sdk")
 
-    assert len(calls) == 1
+    plugin_calls = [call for call in calls if call[0][:2] == ["dsh", "plugin"]]
+    assert len(plugin_calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -318,7 +321,7 @@ def test_task_only_prepares_workspace_and_relays_dsh_result(tmp_path, monkeypatc
             prompt="Create the project repository.",
         )
 
-    workspace = tmp_path / "workspaces" / step_id
+    workspace = tmp_path / "workspaces" / "sessions" / step_id
     assert result["result"].startswith("Готово.")
     assert result["workspace"] == str(workspace)
     assert run_dsh.call_args.kwargs["workspace"] == workspace
@@ -330,32 +333,96 @@ def test_task_only_prepares_workspace_and_relays_dsh_result(tmp_path, monkeypatc
     assert report_event.call_args_list[-1].kwargs["payload"]["result"] == result["result"]
 
 
-def test_project_tasks_reuse_a_persistent_workspace_and_project_lock(tmp_path, monkeypatch):
-    step_id = str(uuid.uuid4())
+def test_project_sessions_use_separate_workspaces_and_leave_legacy_data_untouched(
+    tmp_path, monkeypatch
+):
     project_id = str(uuid.uuid4())
     workspaces = tmp_path / "workspaces"
-    workspace = workspaces / "projects" / project_id
+    legacy_workspace = workspaces / "projects" / project_id
+    legacy_workspace.mkdir(parents=True)
+    marker = legacy_workspace / "existing-project-file.txt"
+    marker.write_text("legacy data", encoding="utf-8")
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+
+    session_workspaces = []
+    for _ in range(2):
+        step_id = str(uuid.uuid4())
+        with (
+            patch("dsh_worker.tasks._run_dsh", return_value="Задание завершено.") as run_dsh,
+            patch("dsh_worker.tasks.report_event"),
+        ):
+            result = tasks.execute_workflow_step(
+                step_id=step_id,
+                project_id=project_id,
+                prompt="Work on the project.",
+            )
+        workspace = workspaces / "sessions" / step_id
+        session_workspaces.append(workspace)
+        assert result["workspace"] == str(workspace)
+        assert run_dsh.call_args.kwargs["workspace"] == workspace
+        assert (workspaces / f".{step_id}.lock").exists()
+        assert (workspaces / ".state" / f"{step_id}.json").exists()
+
+    assert session_workspaces[0] != session_workspaces[1]
+    assert all(path.exists() for path in session_workspaces)
+    assert marker.read_text(encoding="utf-8") == "legacy data"
+    assert not (workspaces / f".project-{project_id}.lock").exists()
+
+
+def test_new_session_refuses_a_non_empty_workspace_without_recovery_state(tmp_path, monkeypatch):
+    step_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    workspace = workspaces / "sessions" / step_id
     workspace.mkdir(parents=True)
-    marker = workspace / "existing-project-file.txt"
-    marker.write_text("keep this file", encoding="utf-8")
+    marker = workspace / "unexpected.txt"
+    marker.write_text("do not overwrite", encoding="utf-8")
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
     monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
 
     with (
-        patch("dsh_worker.tasks._run_dsh", return_value="Задание завершено.") as run_dsh,
+        patch("dsh_worker.tasks.report_event"),
+        pytest.raises(RuntimeError, match="Session workspace contains data"),
+    ):
+        tasks.execute_workflow_step(
+            step_id=step_id,
+            project_id=str(uuid.uuid4()),
+            prompt="Inspect the project.",
+        )
+    assert marker.read_text(encoding="utf-8") == "do not overwrite"
+
+
+def test_in_flight_legacy_project_session_resumes_in_its_original_workspace(tmp_path, monkeypatch):
+    step_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
+    workspaces = tmp_path / "workspaces"
+    legacy_workspace = workspaces / "projects" / project_id
+    legacy_workspace.mkdir(parents=True)
+    (legacy_workspace / "tracked-file.txt").write_text("legacy", encoding="utf-8")
+    state_file = workspaces / ".state" / f"{step_id}.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(
+        json.dumps({"status": "running", "session_id": f"workflow-step-{step_id}"}),
+        encoding="utf-8",
+    )
+    dsh_home = tmp_path / "dsh-home" / step_id
+    dsh_home.mkdir(parents=True)
+    (dsh_home / "session.jsonl").write_text("saved session", encoding="utf-8")
+    monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh-home"))
+
+    with (
+        patch("dsh_worker.tasks._run_dsh", return_value="Продолжено.") as run_dsh,
         patch("dsh_worker.tasks.report_event"),
     ):
-        result = tasks.execute_workflow_step(
+        tasks.execute_workflow_step(
             step_id=step_id,
             project_id=project_id,
-            prompt="Continue work in the existing project.",
+            prompt="Continue the task.",
         )
-
-    assert result["workspace"] == str(workspace)
-    assert run_dsh.call_args.kwargs["workspace"] == workspace
-    assert marker.read_text(encoding="utf-8") == "keep this file"
+    assert run_dsh.call_args.kwargs["workspace"] == legacy_workspace
     assert (workspaces / f".project-{project_id}.lock").exists()
-    assert (workspaces / ".state" / f"{step_id}.json").exists()
+    assert (legacy_workspace / "tracked-file.txt").read_text(encoding="utf-8") == "legacy"
 
 
 def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
@@ -406,11 +473,13 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
     step_id = str(uuid.uuid4())
     workspaces = tmp_path / "workspaces"
     dsh_home = tmp_path / "dsh-home"
-    workspace = workspaces / step_id
+    workspace = workspaces / "sessions" / step_id
+    legacy_task_workspace = workspaces / step_id
     project_workspace = workspaces / "projects" / str(uuid.uuid4())
     session_home = dsh_home / step_id
     state_file = workspaces / ".state" / f"{step_id}.json"
     workspace.mkdir(parents=True)
+    legacy_task_workspace.mkdir(parents=True)
     project_workspace.mkdir(parents=True)
     (project_workspace / "README.md").write_text("persistent", encoding="utf-8")
     session_home.mkdir(parents=True)
@@ -437,6 +506,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
 
     acknowledge.assert_called_once_with([step_id])
     assert not workspace.exists()
+    assert not legacy_task_workspace.exists()
     assert project_workspace.exists()
     assert (project_workspace / "README.md").read_text(encoding="utf-8") == "persistent"
     assert not session_home.exists()
@@ -446,7 +516,7 @@ def test_cleanup_removes_only_django_approved_workspace_data(tmp_path, monkeypat
 def test_cleanup_skips_a_workspace_with_an_active_file_lock(tmp_path, monkeypatch):
     step_id = str(uuid.uuid4())
     workspaces = tmp_path / "workspaces"
-    workspace = workspaces / step_id
+    workspace = workspaces / "sessions" / step_id
     workspace.mkdir(parents=True)
     lock_path = workspaces / f".{step_id}.lock"
     monkeypatch.setenv("DSH_WORKSPACES_DIR", str(workspaces))
