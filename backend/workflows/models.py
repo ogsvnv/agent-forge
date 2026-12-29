@@ -163,3 +163,40 @@ class ChatMessage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.author}: {self.text[:40]}"
+
+
+class DshPromptLog(models.Model):
+    """Immutable record of the exact text submitted to a DSH session."""
+
+    class PromptType(models.TextChoices):
+        TASK = "task", "Основное задание"
+        RESUME = "resume", "Продолжение сессии"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    step = models.ForeignKey(WorkflowStep, on_delete=models.CASCADE, related_name="dsh_prompts")
+    session_id = models.CharField(max_length=255)
+    attempt_id = models.CharField(max_length=64)
+    worker_id = models.CharField(max_length=120)
+    prompt_type = models.CharField(max_length=12, choices=PromptType.choices)
+    prompt = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("step", "attempt_id"),
+                name="uniq_dsh_prompt_step_attempt",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("step", "-created_at"),
+                name="dsh_prompt_step_created_idx",
+            ),
+        ]
+        verbose_name = "Промпт DSH"
+        verbose_name_plural = "Журнал промптов DSH"
+
+    def __str__(self) -> str:
+        return f"{self.step}: {self.get_prompt_type_display()} ({self.created_at:%Y-%m-%d %H:%M})"
