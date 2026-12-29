@@ -381,7 +381,11 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
     """Create the next employee step if its employee is currently available."""
     try:
         with transaction.atomic():
-            run = WorkflowRun.objects.select_for_update().select_related("project").get(pk=run_id)
+            run = (
+                WorkflowRun.objects.select_for_update(of=("self",))
+                .select_related("project")
+                .get(pk=run_id)
+            )
             if run.status in (
                 WorkflowRun.Status.SUCCEEDED,
                 WorkflowRun.Status.FAILED,
@@ -506,7 +510,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
         with transaction.atomic():
             step = (
-                WorkflowStep.objects.select_for_update()
+                WorkflowStep.objects.select_for_update(of=("self",))
                 .select_related("agent", "run__project", "task__project")
                 .get(pk=step_id)
             )
