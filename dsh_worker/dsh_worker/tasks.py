@@ -162,7 +162,9 @@ def _run_dsh(  # noqa: PLR0913
         harness_options["base_url"] = effective_base_url
     if api_key:
         harness_options["api_key"] = api_key
-    harness_options["max_tokens"] = max_tokens if max_tokens is not None else _get_dsh_max_tokens()
+    if max_tokens is None:
+        max_tokens = _get_dsh_max_tokens()
+    harness_options["max_tokens"] = max_tokens
     if reasoning_effort:
         harness_options["reasoning_effort"] = reasoning_effort
 
