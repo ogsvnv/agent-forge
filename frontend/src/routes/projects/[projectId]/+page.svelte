@@ -8,8 +8,20 @@
     description: string;
     repository_url: string;
     default_branch: string;
+    status: string;
     status_label: string;
+    has_github_ssh_key: boolean;
+    has_github_token: boolean;
+    team_members: { id: string; name: string; role: string }[];
   };
+
+  const STATUS_OPTIONS = [
+    { value: "planned", label: "Запланирован" },
+    { value: "active", label: "В работе" },
+    { value: "on_hold", label: "Приостановлен" },
+    { value: "completed", label: "Завершён" },
+    { value: "cancelled", label: "Отменён" }
+  ];
 
   type WorkflowTask = {
     id: string;
@@ -40,11 +52,28 @@
   let newAgentId = $state("");
   let newBaseBranch = $state("");
   let newDependencyIds = $state<string[]>([]);
+  let selectedTeamMemberIds = $state<string[]>([]);
+  let isSavingTeam = $state(false);
+  let teamError = $state("");
+  let teamSaved = $state("");
   let createError = $state("");
   let isCreating = $state(false);
+  let editName = $state("");
+  let editDescription = $state("");
+  let editRepositoryUrl = $state("");
+  let editDefaultBranch = $state("main");
+  let editStatus = $state("planned");
+  let editSshPrivateKey = $state("");
+  let editGithubToken = $state("");
+  let editError = $state("");
+  let editSaved = $state(false);
+  let isSaving = $state(false);
 
   const projectId = $derived(page.params.projectId ?? "");
   const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
+  const projectAgents = $derived(
+    hiredAgents.filter((agent) => project?.team_members.some((member) => member.id === agent.id))
+  );
 
   async function loadProject(id: string): Promise<void> {
     try {
@@ -57,7 +86,13 @@
       }
       const payload = (await response.json()) as { project: Project };
       project = payload.project;
+      selectedTeamMemberIds = (payload.project.team_members ?? []).map((agent) => agent.id);
       newBaseBranch = payload.project.default_branch || "main";
+      editName = payload.project.name;
+      editDescription = payload.project.description;
+      editRepositoryUrl = payload.project.repository_url;
+      editDefaultBranch = payload.project.default_branch || "main";
+      editStatus = payload.project.status;
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки проекта.";
@@ -98,6 +133,50 @@
     }
   }
 
+  function csrfToken(): string {
+    const value = document.cookie
+      .split("; ")
+      .find((item) => item.startsWith("csrftoken="))
+      ?.split("=")[1];
+    return value ? decodeURIComponent(value) : "";
+  }
+
+  async function saveProjectTeam(): Promise<void> {
+    teamError = "";
+    teamSaved = "";
+    isSavingTeam = true;
+    try {
+      const token = csrfToken();
+      if (!token) {
+        throw new Error("Не найден CSRF-токен. Обновите страницу и повторите попытку.");
+      }
+      const response = await fetch("/api/v1/projects/" + projectId + "/", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": token
+        },
+        body: JSON.stringify({ team_member_ids: selectedTeamMemberIds })
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        project?: Project;
+        detail?: string;
+      };
+      if (!response.ok || !payload.project) {
+        throw new Error(payload.detail || "Не удалось сохранить команду проекта.");
+      }
+      project = payload.project;
+      selectedTeamMemberIds = payload.project.team_members.map((agent) => agent.id);
+      teamSaved = "Состав команды сохранён.";
+    } catch (caught) {
+      teamError = caught instanceof Error ? caught.message : "Ошибка сохранения команды.";
+    } finally {
+      isSavingTeam = false;
+    }
+  }
+
   async function createWorkflowTask(): Promise<void> {
     createError = "";
     if (!newTitle.trim() || !newAgentId) {
@@ -129,6 +208,59 @@
       createError = error instanceof Error ? error.message : "Не удалось создать задачу.";
     } finally {
       isCreating = false;
+    }
+  }
+
+  async function saveProject(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    editError = "";
+    editSaved = false;
+    isSaving = true;
+    try {
+      const token = csrfToken();
+      if (!token) {
+        throw new Error("Не найден CSRF-токен. Обновите страницу и повторите попытку.");
+      }
+      const body: Record<string, string> = {
+        name: editName.trim(),
+        description: editDescription,
+        repository_url: editRepositoryUrl.trim(),
+        default_branch: editDefaultBranch.trim() || "main",
+        status: editStatus
+      };
+      if (editSshPrivateKey.trim()) {
+        body.github_ssh_private_key = editSshPrivateKey;
+      }
+      if (editGithubToken.trim()) {
+        body.github_token = editGithubToken.trim();
+      }
+      const response = await fetch("/api/v1/projects/" + projectId + "/", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRFToken": token
+        },
+        body: JSON.stringify(body)
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        project?: Project;
+        detail?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(payload?.detail || "Не удалось сохранить проект (" + response.status + ").");
+      }
+      if (payload?.project) {
+        project = payload.project;
+      }
+      editSshPrivateKey = "";
+      editGithubToken = "";
+      editSaved = true;
+    } catch (error) {
+      editError = error instanceof Error ? error.message : "Ошибка сохранения проекта.";
+    } finally {
+      isSaving = false;
     }
   }
 
@@ -188,6 +320,115 @@
     </div>
   </section>
 
+  <section class="panel edit-panel">
+    <div class="tasks-heading">
+      <h2>Редактировать проект</h2>
+      <p>Учётные данные GitHub хранятся только для этого проекта и не отображаются после сохранения.</p>
+    </div>
+    <form class="edit-form" onsubmit={saveProject}>
+      <div class="form-row">
+        <label>
+          Название
+          <input bind:value={editName} maxlength="160" required />
+        </label>
+        <label>
+          Статус
+          <select bind:value={editStatus}>
+            {#each STATUS_OPTIONS as option (option.value)}
+              <option value={option.value}>{option.label}</option>
+            {/each}
+          </select>
+        </label>
+        <label>
+          Основная ветка
+          <input bind:value={editDefaultBranch} maxlength="255" />
+        </label>
+      </div>
+      <label class="form-wide">
+        Описание
+        <textarea bind:value={editDescription} rows="3"></textarea>
+      </label>
+      <label class="form-wide">
+        GitHub Repository
+        <input bind:value={editRepositoryUrl} maxlength="500" />
+      </label>
+      <label class="form-wide">
+        SSH-ключ для GitHub (приватный){" "}
+        {#if project.has_github_ssh_key}
+          <span class="credential-state">— задан</span>
+        {/if}
+        <textarea
+          bind:value={editSshPrivateKey}
+          rows="4"
+          autocomplete="off"
+          placeholder="Оставьте пустым, чтобы не менять"
+        ></textarea>
+      </label>
+      <label class="form-wide">
+        GitHub-токен{" "}
+        {#if project.has_github_token}
+          <span class="credential-state">— задан</span>
+        {/if}
+        <input
+          bind:value={editGithubToken}
+          type="password"
+          maxlength="255"
+          autocomplete="off"
+          placeholder="Оставьте пустым, чтобы не менять"
+        />
+      </label>
+      {#if editError}
+        <p class="form-error">{editError}</p>
+      {/if}
+      {#if editSaved}
+        <p class="form-success">Изменения сохранены.</p>
+      {/if}
+      <button type="submit" disabled={isSaving}>
+        {isSaving ? "Сохраняем…" : "Сохранить изменения"}
+      </button>
+    </form>
+  </section>
+
+  <section class="panel team-panel">
+    <div class="team-heading">
+      <div>
+        <h2>Команда проекта</h2>
+        <p>Состав сотрудников этого проекта. Один сотрудник может входить в несколько команд.</p>
+      </div>
+      <span>{selectedTeamMemberIds.length} выбрано</span>
+    </div>
+    {#if agents.length === 0}
+      <p class="team-empty">Загружаем сотрудников…</p>
+    {:else if hiredAgents.length === 0}
+      <p class="team-empty">Нанятых сотрудников пока нет.</p>
+    {:else}
+      <div class="team-grid">
+        {#each hiredAgents as agent (agent.id)}
+          <label class="team-option">
+            <input
+              type="checkbox"
+              checked={selectedTeamMemberIds.includes(agent.id)}
+              onchange={(event) => {
+                const checked = (event.currentTarget as HTMLInputElement).checked;
+                selectedTeamMemberIds = checked
+                  ? [...selectedTeamMemberIds, agent.id]
+                  : selectedTeamMemberIds.filter((id) => id !== agent.id);
+              }}
+            />
+            <span><strong>{agent.name}</strong><small>{agent.role}</small></span>
+          </label>
+        {/each}
+      </div>
+    {/if}
+    <div class="team-actions">
+      {#if teamError}<p class="form-error">{teamError}</p>{/if}
+      {#if teamSaved}<p class="team-saved">{teamSaved}</p>{/if}
+      <button type="button" disabled={isSavingTeam} onclick={() => void saveProjectTeam()}>
+        {isSavingTeam ? "Сохраняем…" : "Сохранить команду"}
+      </button>
+    </div>
+  </section>
+
   <section class="panel tasks-panel">
     <div class="tasks-heading">
       <h2>Workflow-задачи</h2>
@@ -228,7 +469,7 @@
           Сотрудник
           <select bind:value={newAgentId} required>
             <option value="" disabled>Выберите сотрудника</option>
-            {#each hiredAgents as agent (agent.id)}
+            {#each projectAgents as agent (agent.id)}
               <option value={agent.id}>{agent.name} — {agent.role}</option>
             {/each}
           </select>
@@ -285,6 +526,22 @@
   .state-panel.error { color: #a45e55; }
   .state-panel p { margin: 0 0 10px; }
   .state-panel a { color: #477456; font-weight: 650; }
+  .team-panel { margin-top: 20px; padding: 20px; }
+  .team-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .team-heading h2 { margin: 0; font-size: 15px; }
+  .team-heading p { margin: 6px 0 0; color: #87948a; font-size: 12px; }
+  .team-heading > span { flex: 0 0 auto; color: #54705d; font-size: 11px; font-weight: 650; }
+  .team-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+  .team-option { display: flex !important; align-items: center; gap: 8px; min-width: 0; padding: 9px; border: 1px solid #e5ece5; border-radius: 8px; background: #fbfcfa; }
+  .team-option input { width: auto; min-height: auto; flex: 0 0 auto; accent-color: #477456; }
+  .team-option span { display: grid; min-width: 0; gap: 3px; }
+  .team-option strong { overflow: hidden; color: #44564a; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+  .team-option small { overflow: hidden; color: #9aa49c; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+  .team-empty { color: #87948a; font-size: 12px; }
+  .team-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+  .team-actions button { border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-size: 11px; font-weight: 650; }
+  .team-actions button:disabled { opacity: .6; }
+  .team-saved { margin: 0; color: #477456; font-size: 11px; }
   .tasks-panel { margin-top: 20px; padding: 20px; }
   .tasks-heading h2 { margin: 0; font-size: 15px; }
   .tasks-heading p { margin: 6px 0 0; color: #87948a; font-size: 12px; }
@@ -307,10 +564,19 @@
   .form-error { margin: 0; color: #a45e55; font-size: 12px; }
   .task-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
   .task-form button:disabled { opacity: 0.6; }
+  .edit-panel { margin-top: 20px; padding: 20px; }
+  .edit-form { display: grid; gap: 12px; margin-top: 16px; }
+  .edit-form label { display: grid; gap: 6px; color: #87948a; font-size: 11px; font-weight: 650; }
+  .edit-form input, .edit-form select, .edit-form textarea { border: 1px solid #ccd6cc; border-radius: 8px; padding: 8px 10px; font: inherit; }
+  .edit-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
+  .edit-form button:disabled { opacity: 0.6; }
+  .credential-state { color: #477456; font-weight: 600; }
+  .form-success { margin: 0; color: #477456; font-size: 12px; }
   @media (max-width: 700px) {
     .form-row { grid-template-columns: 1fr; }
   }
   @media (max-width: 700px) {
     .overview-main { grid-template-columns: 1fr 1fr; }
+    .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

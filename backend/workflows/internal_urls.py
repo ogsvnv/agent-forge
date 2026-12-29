@@ -7,6 +7,7 @@ from workflows.worker_api import (
     worker_cleanup_complete,
     worker_event,
     worker_heartbeat,
+    worker_project_credentials,
     worker_task_event,
     worker_task_heartbeat,
 )
@@ -19,6 +20,11 @@ urlpatterns = [
         "tasks/<uuid:task_id>/heartbeat/",
         worker_task_heartbeat,
         name="dsh-worker-task-heartbeat",
+    ),
+    path(
+        "projects/<uuid:project_id>/github-credentials/",
+        worker_project_credentials,
+        name="dsh-worker-project-github-credentials",
     ),
     path("cleanup/candidates/", worker_cleanup_candidates, name="dsh-worker-cleanup-candidates"),
     path("cleanup/complete/", worker_cleanup_complete, name="dsh-worker-cleanup-complete"),

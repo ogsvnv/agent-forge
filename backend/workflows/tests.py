@@ -132,6 +132,122 @@ class OfficeApiTests(TestCase):
         self.assertEqual(message["source"], WorkflowEvent.Source.DSH)
         self.assertEqual(message["source_label"], "DSH")
 
+    def test_office_lists_only_selected_project_team_and_events(self):
+        shared = self._hire_employee("shared-project-employee", "architect")
+        first_only = self._hire_employee("first-project-employee", "developer")
+        first_project = Project.objects.create(name="Первый проект")
+        second_project = Project.objects.create(name="Второй проект")
+        first_project.team_members.set([shared, first_only])
+        second_project.team_members.set([shared])
+
+        second_step = WorkflowStep.objects.create(
+            run=second_project.workflow_run,
+            agent=shared,
+            key="second-project-step",
+            title="Работа второго проекта",
+        )
+        record_workflow_event(
+            step_id=second_step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.completed",
+            message="Сообщение второго проекта.",
+            external_id="office-project-two-message",
+        )
+        first_step = WorkflowStep.objects.create(
+            run=first_project.workflow_run,
+            agent=shared,
+            key="first-project-step",
+            title="Работа первого проекта",
+        )
+        record_workflow_event(
+            step_id=first_step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.message",
+            message="Сообщение первого проекта.",
+            external_id="office-project-one-message",
+        )
+
+        first_response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(first_project.pk)},
+        )
+        second_response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(second_project.pk)},
+        )
+
+        self.assertEqual(first_response.status_code, HTTPStatus.OK)
+        first_payload = first_response.json()
+        self.assertEqual(
+            {agent["id"] for agent in first_payload["agents"]},
+            {shared.slug, first_only.slug},
+        )
+        self.assertEqual(first_payload["selected_project"]["id"], str(first_project.pk))
+        self.assertEqual(
+            [event["message"] for event in first_payload["events"]],
+            ["Сообщение первого проекта."],
+        )
+
+        self.assertEqual(second_response.status_code, HTTPStatus.OK)
+        second_payload = second_response.json()
+        self.assertEqual(
+            {agent["id"] for agent in second_payload["agents"]},
+            {shared.slug},
+        )
+        self.assertEqual(
+            [event["message"] for event in second_payload["events"]],
+            ["Сообщение второго проекта."],
+        )
+
+    def test_office_reflects_active_workflow_task_for_the_selected_project(self):
+        agent = self._hire_employee("office-workflow-task", "developer")
+        project = Project.objects.create(name="Проект с WorkflowTask")
+        other_project = Project.objects.create(name="Другой проект")
+        project.team_members.add(agent)
+        other_project.team_members.add(agent)
+        WorkflowTask.objects.create(
+            project=project,
+            agent=agent,
+            title="Реализовать функцию",
+            last_message="Выполняется реализация.",
+            status=WorkflowTask.Status.RUNNING,
+        )
+
+        response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(project.pk)},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        developer = next(item for item in response.json()["agents"] if item["id"] == agent.slug)
+        self.assertEqual(developer["state"], "working")
+        self.assertEqual(developer["status"], "В работе")
+        self.assertEqual(developer["task"], "Выполняется реализация.")
+        self.assertEqual(response.json()["counts"]["working"], 1)
+
+        other_response = self.client.get(
+            reverse("office-summary"),
+            {"project_id": str(other_project.pk)},
+        )
+        other_developer = next(
+            item for item in other_response.json()["agents"] if item["id"] == agent.slug
+        )
+        self.assertEqual(other_developer["state"], "working")
+        self.assertEqual(other_developer["status"], "Занят другой задачей")
+        self.assertEqual(
+            other_developer["task"],
+            "Сотрудник выполняет задачу вне выбранного проекта.",
+        )
+
+    def test_office_defaults_to_the_most_recent_project(self):
+        Project.objects.create(name="Старый проект")
+        newest = Project.objects.create(name="Новый проект")
+
+        payload = self.client.get(reverse("office-summary")).json()
+
+        self.assertEqual(payload["selected_project"]["id"], str(newest.pk))
+        self.assertEqual(payload["projects"][0]["id"], str(newest.pk))
+
 
 class OfficeApiAuthenticationTests(TestCase):
     """Ensure the live office snapshot is private."""
@@ -276,6 +392,7 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             repository_url="https://github.com/ogsvnv/agent-forge",
             default_branch="main",
         )
+        self.project.team_members.set(AgentProfile.objects.filter(is_hired=True, is_active=True))
         self.run = self.project.workflow_run
 
     @staticmethod
@@ -359,6 +476,7 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             is_hired=True,
             sort_order=1,
         )
+        self.project.team_members.add(hired)
 
         self.assertEqual(self._dispatch_one(), 1)
         self.assertEqual(self.run.steps.get(key="intake").agent, hired)
@@ -612,6 +730,7 @@ class WorkflowTaskDispatchTests(TestCase):
             is_hired=True,
         )
         self.project = Project.objects.create(name="Task dispatch project")
+        self.project.team_members.add(self.agent)
 
     def test_prompt_includes_chat_token_when_issued(self):
         self.agent.chat_api_token = "agent-token-123"
@@ -671,6 +790,7 @@ class WorkflowTaskDispatchTests(TestCase):
             role="Reviewer",
             is_hired=True,
         )
+        self.project.team_members.add(other_agent)
         dependency = create_workflow_task(
             project=self.project, agent=self.agent, title="Foundation"
         )
@@ -700,3 +820,26 @@ class WorkflowTaskDispatchTests(TestCase):
         task.refresh_from_db()
         self.assertEqual(task.status, WorkflowTask.Status.FAILED)
         self.assertTrue(WorkflowEvent.objects.filter(task=task).exists())
+
+    def test_task_prompt_describes_github_access_when_credentials_stored(self):
+        self.project.repository_url = "https://github.com/ogsvnv/agent-forge"
+        self.project.github_token = "ghp_test_token"
+        self.project.save(update_fields=("repository_url", "github_token"))
+
+        task = create_workflow_task(project=self.project, agent=self.agent, title="Use GitHub")
+        self._dispatch()
+        task.refresh_from_db()
+
+        self.assertIn("ДОСТУП К GITHUB", task.prompt)
+        self.assertIn("GIT_SSH_COMMAND", task.prompt)
+        self.assertNotIn("ghp_test_token", task.prompt)
+
+    def test_task_prompt_omits_github_access_without_credentials(self):
+        self.project.repository_url = "https://github.com/ogsvnv/agent-forge"
+        self.project.save(update_fields=("repository_url",))
+
+        task = create_workflow_task(project=self.project, agent=self.agent, title="No creds")
+        self._dispatch()
+        task.refresh_from_db()
+
+        self.assertNotIn("ДОСТУП К GITHUB", task.prompt)
