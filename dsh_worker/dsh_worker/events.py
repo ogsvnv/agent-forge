@@ -31,6 +31,26 @@ def report_event(  # noqa: PLR0913
     )
 
 
+def report_prompt(  # noqa: PLR0913
+    *,
+    step_id: str,
+    worker_id: str,
+    session_id: str,
+    attempt_id: str,
+    prompt_type: str,
+    prompt: str,
+) -> None:
+    """Persist the exact prompt through the Django-owned internal API."""
+    _client().store_prompt(
+        step_id=step_id,
+        worker_id=worker_id,
+        session_id=session_id,
+        attempt_id=attempt_id,
+        prompt_type=prompt_type,
+        prompt=prompt,
+    )
+
+
 def report_heartbeat(*, step_id: str, worker_id: str) -> None:
     """Refresh the current worker heartbeat without adding a chat event."""
     _client().heartbeat(step_id=step_id, worker_id=worker_id)
