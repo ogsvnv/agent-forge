@@ -138,19 +138,20 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
     workspace_instruction = (
         "6. Ты Project Manager и отвечаешь за приём проекта. " if spec.key == "intake" else "6. "
     ) + (
-        "Используй постоянную рабочую директорию проекта. Сначала проверь "
+        "Текущий каталог — чистое изолированное пространство этой DSH-сессии; "
+        "он не разделяется с другими заданиями того же проекта. Реши, нужен ли "
+        "текущему поручению репозиторий. Если нужен, сначала проверь "
         "git rev-parse --show-toplevel, git status --short --branch и git remote -v. "
-        "Если в каталоге уже есть .git, используй эту рабочую копию и не клонируй "
-        "репозиторий повторно. Проверь, что origin соответствует URL репозитория, "
-        "указанному выше. Если .git отсутствует и URL репозитория указан, клонируй "
-        "его в текущий каталог только при условии, что каталог пуст. Если каталог "
-        "не пуст, не перезаписывай его и сообщи о блокере. Если .git и URL отсутствуют "
-        "на этапе intake, проверь доступ через gh auth status; при успешной авторизации "
-        "создай приватный репозиторий: подготовь README.md, выполни git init -b main, "
+        "При наличии .git (например, при восстановлении этой же сессии) продолжи "
+        "работу с текущей копией и проверь origin. Если .git отсутствует и URL "
+        "репозитория указан, клонируй его в текущий каталог, который при первом "
+        "запуске сессии пуст. Если URL отсутствует на этапе intake и репозиторий "
+        "нужен проекту, проверь gh auth status; при успешной авторизации создай "
+        "приватный репозиторий: подготовь README.md, выполни git init -b main, "
         "создай первый commit и используй gh repo create <repo-name> --private "
         "--source=. --remote=origin --push. Имя репозитория сформируй из названия "
         "проекта. Если origin уже существует, используй его вместо создания нового "
-        "репозитория. Токен не выводи."
+        "репозитория. Не рассчитывай на файлы из соседних DSH-сессий. Токен не выводи."
     )
 
     lines.extend(
@@ -265,23 +266,15 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             [
                 "",
                 "ПОСТОЯННАЯ РАБОЧАЯ КОПИЯ ПРОЕКТА:",
-                "Текущая рабочая директория привязана к проекту и сохраняется между заданиями. "
-                "Не создавай вложенный каталог проекта и не клонируй существующую копию повторно.",
-                "Перед работой проверь git status --short --branch, git rev-parse "
-                "--show-toplevel и git remote -v. Если .git уже существует, проверь origin "
-                "и используй эту копию. Если URL проекта задан, origin должен ему соответствовать; "
-                "при несовпадении не меняй remote автоматически и сообщи о блокере.",
-                (
-                    f"Если .git отсутствует и URL проекта задан "
-                    f"({normalize_github_repository_url(project.repository_url)}), "
-                    "клонируй репозиторий в текущую директорию только если она пуста."
-                    if project.repository_url
-                    else "Если .git и origin отсутствуют, проверь gh auth status и создай "
-                    "приватный GitHub-репозиторий из текущей директории через gh repo create. "
-                    "Подготовь README.md, выполни git init и первый commit; имя репозитория "
-                    "сформируй из названия проекта. Не создавай новый репозиторий, если origin "
-                    "уже существует."
-                ),
+                "Текущая директория принадлежит только этой сессии и не разделяется с другими "
+                "заданиями проекта. При первом запуске она пуста; при восстановлении этой же "
+                "сессии в ней могут находиться сохранённые файлы. Не рассчитывай на локальные "
+                "файлы предыдущих сессий — при необходимости получай изменения из GitHub "
+                "по переданному URL и ветке. Worker не клонирует и не изменяет репозиторий; "
+                "сам реши, какие Git-действия нужны текущему заданию.",
+                "Если .git уже существует, проверь git status --short --branch и git remote -v. "
+                "Если URL проекта задан, origin должен ему соответствовать; при несовпадении "
+                "не меняй remote автоматически и сообщи о блокере.",
                 f"Ожидаемая базовая ветка: {base_branch}. Если рабочее дерево чистое, "
                 "получи изменения через git fetch origin и обнови базовую ветку только "
                 "fast-forward способом. Если есть незакоммиченные изменения, не переключай "
@@ -513,13 +506,11 @@ def _prepare_next_step(run_id: str) -> str | None:  # noqa: PLR0911, PLR0912, PL
         return None
 
 
-def _has_dsh_capacity(step_id: str, project_id: str | None = None) -> bool:
-    """Serialize and check global DSH capacity and project workspace ownership."""
+def _has_dsh_capacity(step_id: str) -> bool:
+    """Serialize reservations and check the global DSH session capacity."""
     WorkflowDispatchLock.objects.select_for_update().get(pk=1)
     active_sessions = (
-        WorkflowStep.objects.filter(
-            status__in=ACTIVE_STEP_STATUSES,
-        )
+        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
         .exclude(celery_task_id="")
         .count()
     )
@@ -531,27 +522,7 @@ def _has_dsh_capacity(step_id: str, project_id: str | None = None) -> bool:
             step_id,
         )
         return False
-    return not (project_id and not _has_project_workspace_capacity(step_id, project_id))
-
-
-def _has_project_workspace_capacity(step_id: str, project_id: str) -> bool:
-    """Prevent concurrent DSH sessions from writing to the same project workspace."""
-    occupied = (
-        WorkflowStep.objects.filter(status__in=ACTIVE_STEP_STATUSES)
-        .exclude(pk=step_id)
-        .exclude(celery_task_id="")
-        .filter(Q(run__project_id=project_id) | Q(task__project_id=project_id))
-        .exists()
-    )
-    if occupied:
-        logger.info(
-            "Project workspace %s is already assigned to another DSH step; step %s remains queued",
-            project_id,
-            step_id,
-        )
-        return False
     return True
-
 
 def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
     try:
@@ -566,11 +537,7 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             project, task = step.run.project, step.task
             if project is None and task is None:
                 return False
-            workspace_project = project or (task.project if task is not None else None)
-            if not _has_dsh_capacity(
-                step_id,
-                str(workspace_project.pk) if workspace_project else None,
-            ):
+            if not _has_dsh_capacity(step_id):
                 return False
             agent = AgentProfile.objects.select_for_update().get(pk=step.agent_id)
             if task is not None and (not agent.is_hired or not agent.is_active):
