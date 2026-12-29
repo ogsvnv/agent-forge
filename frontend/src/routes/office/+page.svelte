@@ -55,9 +55,6 @@
   const selectedProject: OfficeProject | undefined = $derived(
     projects.find((project) => project.id === selectedProjectId)
   );
-  const selectedAgent: Agent | undefined = $derived(
-    agents.find((agent) => agent.id === selectedAgentId)
-  );
   const workingCount = $derived(agents.filter((agent) => agent.state === "working").length);
   const reviewCount = $derived(agents.filter((agent) => agent.state === "review").length);
   const idleCount = $derived(agents.filter((agent) => agent.state === "idle").length);
@@ -385,46 +382,6 @@
   </section>
 
   <aside class="office-side">
-    <section class="panel team-panel" aria-labelledby="team-title">
-      <div class="panel-heading team-heading">
-        <div><h2 id="team-title">Команда офиса</h2><p>Сотрудники и текущие роли</p></div>
-        <span class="team-count">{agents.length.toString().padStart(2, "0")}</span>
-      </div>
-
-      <div class="team-list">
-        {#each agents as agent (agent.id)}
-          <button
-            type="button"
-            class="team-row"
-            class:selected={selectedAgentId === agent.id}
-            class:is-hidden={!isVisible(agent.id)}
-            aria-pressed={selectedAgentId === agent.id}
-            onclick={() => selectAgent(agent.id)}
-          >
-            {#if agent.avatar_url}
-              <img class="team-avatar" src={agent.avatar_url} alt={"Аватар " + agent.name} />
-            {:else}
-              <span class="team-avatar">{agent.initials}</span>
-            {/if}
-            <span class="team-info"><strong>{agent.name}</strong><small>{agent.role}</small></span>
-            <span class="status-label" class:review={agent.state === "review"} class:idle={agent.state === "idle"}>{agent.status}</span>
-          </button>
-        {/each}
-      </div>
-
-      <div class="details" aria-live="polite">
-        <div class="details-kicker">КАРТОЧКА СОТРУДНИКА</div>
-        {#if selectedAgent}
-          <h3>{selectedAgent.name}</h3>
-          <p class="details-role">{selectedAgent.role} · {selectedAgent.status}</p>
-          <div class="details-task"><strong>Текущая задача</strong><p>{selectedAgent.task}</p></div>
-        {:else}
-          <h3>Нет сотрудников</h3>
-          <p class="details-role">Для выбранного фильтра нет доступных мест.</p>
-        {/if}
-      </div>
-    </section>
-
     <section class="panel chat-panel" aria-labelledby="chat-title">
       <div class="panel-heading chat-heading">
         <div>
@@ -503,7 +460,7 @@
   .stat-card small.state-idle::before { background: #aab4ad; }
 
   .office-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(285px, .85fr); align-items: start; gap: 15px; }
-  .floor-panel, .team-panel, .chat-panel { min-width: 0; overflow: hidden; }
+  .floor-panel, .chat-panel { min-width: 0; overflow: hidden; }
   .panel-heading { display: flex; min-height: 77px; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 18px; }
   .panel-heading h2 { margin: 0; color: #34473b; font: 600 14px "Space Grotesk", sans-serif; }
   .panel-heading p { margin: 5px 0 0; color: #97a198; font-size: 10px; }
@@ -528,7 +485,7 @@
   .station.selected .avatar-outline,
   .station:hover .avatar-placeholder,
   .station.selected .avatar-placeholder { stroke: #67a47e; stroke-width: 3.2; }
-  .station.is-hidden, .team-row.is-hidden { opacity: .14; pointer-events: none; }
+  .station.is-hidden { opacity: .14; pointer-events: none; }
   .chair { fill: #dce5de; stroke: #c9d5cc; stroke-width: 1.2; }
   .avatar-placeholder { fill: #477d60; stroke: #fff; stroke-width: 2.5; }
   .avatar-outline { fill: none; stroke: #fff; stroke-width: 2.5; pointer-events: none; }
@@ -551,31 +508,7 @@
   .map-hint { color: #a0aaa2; font-size: 9px; }
 
   .office-side { display: grid; gap: 15px; }
-  .team-heading { min-height: 69px; }
-  .team-count { display: inline-grid; width: 29px; height: 27px; place-items: center; border-radius: 8px; color: #52765a; background: #edf5eb; font-size: 10px; font-weight: 700; }
-  .team-list { padding: 0 10px 8px; }
-  .team-row { display: flex; width: 100%; align-items: center; gap: 9px; padding: 9px 8px; border: 1px solid transparent; border-radius: 9px; background: transparent; cursor: pointer; text-align: left; }
-  .team-row:hover, .team-row.selected { border-color: #e4ece3; background: #f7faf6; }
-  .team-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 10px; color: #397052; background: #e7f0e9; font-size: 10px; font-weight: 800; object-fit: cover; }
-  .team-row:nth-child(2) .team-avatar { color: #7565a9; background: #eeeaf8; }
-  .team-row:nth-child(3) .team-avatar { color: #a6783b; background: #f8eee2; }
-  .team-row:nth-child(4) .team-avatar { color: #5575a5; background: #e9eff8; }
-  .team-row:nth-child(5) .team-avatar { color: #806c54; background: #f1eee9; }
-  .team-info { display: grid; min-width: 0; flex: 1; gap: 4px; }
-  .team-info strong { overflow: hidden; color: #44564a; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-  .team-info small { overflow: hidden; color: #9aa49c; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-  .status-label { display: inline-flex; align-items: center; gap: 5px; color: #87938b; font-size: 8px; white-space: nowrap; }
-  .status-label::before { width: 6px; height: 6px; border-radius: 50%; background: #60aa7c; content: ""; }
-  .status-label.review::before { background: #d7a34e; }
-  .status-label.idle::before { background: #aab4ad; }
 
-  .details { margin: 5px 15px 15px; padding: 14px; border: 1px solid #e5ece5; border-radius: 10px; background: #f8faf7; }
-  .details-kicker { color: #9aa69c; font-size: 8px; font-weight: 750; letter-spacing: 1.2px; }
-  .details h3 { margin: 8px 0 4px; color: #344c3b; font: 600 14px "Space Grotesk", sans-serif; }
-  .details-role { margin: 0; color: #89968d; font-size: 9px; }
-  .details-task { margin-top: 13px; padding-top: 11px; border-top: 1px solid #e7ece6; }
-  .details-task strong { color: #69796d; font-size: 9px; }
-  .details-task p { margin: 5px 0 0; color: #859188; font-size: 10px; line-height: 1.6; }
 
   .chat-heading { min-height: 65px; }
   .chat-live { display: inline-flex; align-items: center; gap: 6px; color: #2d7955; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
@@ -606,8 +539,6 @@
 
   @media (max-width: 1120px) {
     .office-layout { grid-template-columns: minmax(0, 1.4fr) minmax(260px, .9fr); }
-    .team-row { gap: 7px; padding-inline: 5px; }
-    .status-label { font-size: 7px; }
   }
   @media (max-width: 900px) {
     .office-layout { grid-template-columns: 1fr; }
@@ -756,23 +687,9 @@
       font-size: 12px;
     }
 
-    .team-avatar {
-      width: 46px;
-      height: 46px;
-      font-size: 13px;
-    }
 
-    .team-info strong {
-      font-size: 13px;
-    }
 
-    .team-info small {
-      font-size: 11px;
-    }
 
-    .status-label {
-      font-size: 10px;
-    }
 
     .chat-history {
       max-height: 660px;
@@ -818,83 +735,22 @@
       gap: 18px;
     }
 
-    .team-heading {
-      min-height: 80px;
-    }
 
-    .team-count {
-      width: 34px;
-      height: 32px;
-      font-size: 12px;
-    }
 
-    .team-list {
-      padding: 0 14px 11px;
-    }
 
-    .team-row {
-      gap: 12px;
-      padding: 12px 10px;
-    }
 
-    .team-avatar {
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
-      font-size: 12px;
-    }
 
-    .team-info {
-      gap: 5px;
-    }
 
-    .team-info strong {
-      font-size: 12px;
-    }
 
-    .team-info small {
-      font-size: 10px;
-    }
 
-    .status-label {
-      gap: 6px;
-      font-size: 9px;
-    }
 
-    .status-label::before {
-      width: 7px;
-      height: 7px;
-    }
 
-    .details {
-      margin: 7px 18px 18px;
-      padding: 18px;
-    }
 
-    .details-kicker {
-      font-size: 9px;
-    }
 
-    .details h3 {
-      font-size: 17px;
-    }
 
-    .details-role {
-      font-size: 11px;
-    }
 
-    .details-task {
-      margin-top: 16px;
-      padding-top: 14px;
-    }
 
-    .details-task strong {
-      font-size: 11px;
-    }
 
-    .details-task p {
-      font-size: 12px;
-    }
 
     .chat-heading {
       min-height: 80px;
