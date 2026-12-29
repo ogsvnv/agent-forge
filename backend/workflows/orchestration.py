@@ -673,7 +673,7 @@ def _prepare_pending_task_steps(limit: int) -> None:
         try:
             with transaction.atomic():
                 task = (
-                    ProjectTask.objects.select_for_update()
+                    ProjectTask.objects.select_for_update(of=("self",))
                     .select_related("project", "position", "executor")
                     .get(pk=task_id)
                 )
