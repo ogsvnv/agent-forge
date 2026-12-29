@@ -218,9 +218,7 @@ class OfficeApiTests(TestCase):
         )
 
         self.assertEqual(response.status_code, HTTPStatus.OK)
-        developer = next(
-            item for item in response.json()["agents"] if item["id"] == agent.slug
-        )
+        developer = next(item for item in response.json()["agents"] if item["id"] == agent.slug)
         self.assertEqual(developer["state"], "working")
         self.assertEqual(developer["status"], "В работе")
         self.assertEqual(developer["task"], "Выполняется реализация.")
@@ -393,9 +391,7 @@ class ProjectWorkflowOrchestrationTests(TestCase):
             repository_url="https://github.com/ogsvnv/agent-forge",
             default_branch="main",
         )
-        self.project.team_members.set(
-            AgentProfile.objects.filter(is_hired=True, is_active=True)
-        )
+        self.project.team_members.set(AgentProfile.objects.filter(is_hired=True, is_active=True))
         self.run = self.project.workflow_run
 
     @staticmethod

@@ -504,9 +504,8 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             is_project_team_member = (
                 project is None or project.team_members.filter(pk=agent.pk).exists()
             )
-            if (
-                task is not None
-                and (not agent.is_hired or not agent.is_active or not is_project_team_member)
+            if task is not None and (
+                not agent.is_hired or not agent.is_active or not is_project_team_member
             ):
                 record_workflow_event(
                     step_id=step.pk,

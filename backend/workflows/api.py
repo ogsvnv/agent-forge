@@ -24,9 +24,7 @@ def _assignment_display(status: str, message: str, title: str) -> tuple[str, str
 
 def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dict:
     step = agent.active_steps[0] if agent.active_steps else None
-    workflow_task = (
-        agent.active_workflow_tasks[0] if agent.active_workflow_tasks else None
-    )
+    workflow_task = agent.active_workflow_tasks[0] if agent.active_workflow_tasks else None
     use_workflow_task = workflow_task is not None and (
         step is None or workflow_task.updated_at > step.updated_at
     )
@@ -46,9 +44,7 @@ def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dic
             step.last_message,
             step.title,
         )
-        current_project_id = step.run.project_id or (
-            step.task.project_id if step.task_id else None
-        )
+        current_project_id = step.run.project_id or (step.task.project_id if step.task_id else None)
         run_id = step.run_id
         step_id = step.pk
     else:
@@ -104,9 +100,8 @@ def office_summary(request):
         .select_related("run", "task")
         .order_by("-updated_at", "-created_at")
     )
-    active_workflow_tasks = (
-        WorkflowTask.objects.filter(status__in=ACTIVE_STEP_STATUSES)
-        .order_by("-updated_at", "-created_at")
+    active_workflow_tasks = WorkflowTask.objects.filter(status__in=ACTIVE_STEP_STATUSES).order_by(
+        "-updated_at", "-created_at"
     )
     if project is not None:
         profiles = project.team_members.filter(is_active=True, is_hired=True)
@@ -150,13 +145,7 @@ def office_summary(request):
         "task__project",
         "task__run",
     )[:50]:
-        agent = (
-            event.step.agent
-            if event.step_id
-            else event.task.agent
-            if event.task_id
-            else None
-        )
+        agent = event.step.agent if event.step_id else event.task.agent if event.task_id else None
         if agent is None:
             continue
         run_title = (
