@@ -13,6 +13,7 @@ import threading
 import uuid
 from http import HTTPStatus
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ from deepseek_harness import DeepSeekHarness
 
 from dsh_worker.api import WorkerApiClient, WorkerApiError
 from dsh_worker.celery import app
-from dsh_worker.events import report_event, report_heartbeat
+from dsh_worker.events import report_event, report_heartbeat, report_prompt
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_INTERVAL_SECONDS = int(os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20"))
@@ -83,6 +84,10 @@ DSH_OPENAI_COMPAT_PROTOCOL = "openai-completions"
 SUPPORTED_DSH_API_PROTOCOLS = frozenset({DSH_MESSAGES_PROTOCOL, DSH_OPENAI_COMPAT_PROTOCOL})
 OPENAI_COMPAT_PLUGIN = "@deepseek-ai/dsh-llm-pi-ai@0.3.0-rc.2"
 OPENAI_COMPAT_MAX_TOKENS_FIELDS = frozenset({"max_tokens", "max_completion_tokens"})
+DSH_RESUME_PROMPT = (
+    "Continue the original task from the saved session. Inspect the workspace "
+    "and complete only the remaining work. Do not repeat completed actions."
+)
 
 
 def _get_dsh_max_tokens() -> int:
@@ -345,6 +350,7 @@ def _run_dsh(  # noqa: PLR0913
     base_url: str | None,
     max_tokens: int | None,
     reasoning_effort: str | None,
+    prompt_logger: Callable[[str, str], None] | None = None,
 ) -> str:
     harness_options = _build_dsh_harness_options(
         dsh_home=dsh_home,
@@ -369,13 +375,16 @@ def _run_dsh(  # noqa: PLR0913
                 logger.warning(
                     "DSH session %s not found for resume, starting a fresh run", session_id
                 )
+                if prompt_logger is not None:
+                    prompt_logger(prompt, "task")
                 result = harness.run(prompt, session_id=session_id)
             else:
-                result = session.run(
-                    "Continue the original task from the saved session. Inspect the workspace "
-                    "and complete only the remaining work. Do not repeat completed actions."
-                )
+                if prompt_logger is not None:
+                    prompt_logger(DSH_RESUME_PROMPT, "resume")
+                result = session.run(DSH_RESUME_PROMPT)
         else:
+            if prompt_logger is not None:
+                prompt_logger(prompt, "task")
             result = harness.run(prompt, session_id=session_id)
 
     if result.finish_reason != "completed":
@@ -487,6 +496,16 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                     state_file,
                     {"status": "running", "session_id": session_id},
                 )
+                def log_prompt(actual_prompt: str, prompt_type: str) -> None:
+                    report_prompt(
+                        step_id=str(step_uuid),
+                        worker_id=worker_id,
+                        session_id=session_id,
+                        attempt_id=attempt_id,
+                        prompt_type=prompt_type,
+                        prompt=actual_prompt,
+                    )
+
                 final_response = _run_dsh(
                     dsh_home=dsh_home,
                     workspace=workspace,
@@ -498,6 +517,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
                     base_url=base_url,
                     max_tokens=max_tokens,
                     reasoning_effort=reasoning_effort,
+                    prompt_logger=log_prompt,
                 )
                 _write_state(
                     state_file,
