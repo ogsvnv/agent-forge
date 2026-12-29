@@ -398,6 +398,52 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(positions[0]["id"], self.other_position.pk)
         self.assertEqual(positions[1]["employees"][0]["id"], self.executor.slug)
 
+    def test_task_options_filter_employees_by_project_team(self):
+        project = Project.objects.create(name="Проект исполнителей")
+        project.team_members.add(self.executor)
+
+        response = self.client.get(
+            reverse("project-task-options"),
+            {"project_id": str(project.pk)},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        positions = response.json()["positions"]
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]["id"], self.position.pk)
+        self.assertEqual(
+            [employee["id"] for employee in positions[0]["employees"]],
+            [self.executor.slug],
+        )
+
+    def test_task_cannot_be_moved_to_project_without_its_executor(self):
+        task = ProjectTask.objects.create(
+            position=self.position,
+            executor=self.executor,
+            title="Переносимая задача",
+        )
+        project = Project.objects.create(name="Чужой проект")
+
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"project_id": str(project.pk)},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        task.refresh_from_db()
+        self.assertIsNone(task.project_id)
+
+        project.team_members.add(self.executor)
+        response = self.client.patch(
+            reverse("project-task-detail", kwargs={"task_id": task.pk}),
+            data={"project_id": str(project.pk)},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        task.refresh_from_db()
+        self.assertEqual(task.project_id, project.pk)
+
     def test_task_list_returns_project_and_executor(self):
         project = Project.objects.create(name="Проект списка")
         task = ProjectTask.objects.create(
