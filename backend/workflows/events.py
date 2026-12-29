@@ -257,8 +257,10 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                     project_id = step.task.project_id
                 repository_url = metadata.get("repository_url")
                 default_branch = metadata.get("default_branch")
-                if project_id and isinstance(repository_url, str) and isinstance(
-                    default_branch, str
+                if (
+                    project_id
+                    and isinstance(repository_url, str)
+                    and isinstance(default_branch, str)
                 ):
                     from workflows.orchestration import (  # noqa: PLC0415
                         normalize_github_repository_url,

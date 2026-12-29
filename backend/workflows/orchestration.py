@@ -136,9 +136,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             )
 
     workspace_instruction = (
-        "6. Ты Project Manager и отвечаешь за приём проекта. "
-        if spec.key == "intake"
-        else "6. "
+        "6. Ты Project Manager и отвечаешь за приём проекта. " if spec.key == "intake" else "6. "
     ) + (
         "Используй постоянную рабочую директорию проекта. Сначала проверь "
         "git rev-parse --show-toplevel, git status --short --branch и git remote -v. "
@@ -547,8 +545,7 @@ def _has_project_workspace_capacity(step_id: str, project_id: str) -> bool:
     )
     if occupied:
         logger.info(
-            "Project workspace %s is already assigned to another DSH step; "
-            "step %s remains queued",
+            "Project workspace %s is already assigned to another DSH step; step %s remains queued",
             project_id,
             step_id,
         )
