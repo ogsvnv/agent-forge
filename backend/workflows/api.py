@@ -12,6 +12,16 @@ from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
 from workflows.models import WorkflowEvent, WorkflowStep, WorkflowTask
 
 
+def _assignment_display(status: str, message: str, title: str) -> tuple[str, str, str]:
+    """Map persisted workflow status to the employee card presentation."""
+    task = message or title
+    if status == WorkflowStep.Status.REVIEW:
+        return "review", "На ревью", task
+    if status == WorkflowStep.Status.WAITING:
+        return "idle", "Ожидает подтверждения", task
+    return "working", "В очереди" if status == WorkflowStep.Status.QUEUED else "В работе", task
+
+
 def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dict:
     step = agent.active_steps[0] if agent.active_steps else None
     workflow_task = (
@@ -22,42 +32,31 @@ def _serialize_agent(agent: AgentProfile, project: Project | None = None) -> dic
     )
 
     if use_workflow_task:
-        if workflow_task.status == WorkflowTask.Status.REVIEW:
-            state, status = "review", "На ревью"
-        elif workflow_task.status == WorkflowTask.Status.WAITING:
-            state, status = "idle", "Ожидает подтверждения"
-        else:
-            state = "working"
-            status = (
-                "В очереди"
-                if workflow_task.status == WorkflowTask.Status.QUEUED
-                else "В работе"
-            )
-        task = workflow_task.last_message or workflow_task.title
+        state, status, task = _assignment_display(
+            workflow_task.status,
+            workflow_task.last_message,
+            workflow_task.title,
+        )
         current_project_id = workflow_task.project_id
         run_id = workflow_task.run_id
         step_id = None
     elif step is not None:
-        if step.status == WorkflowStep.Status.REVIEW:
-            state, status = "review", "На ревью"
-        elif step.status == WorkflowStep.Status.WAITING:
-            state, status = "idle", "Ожидает подтверждения"
-        else:
-            state = "working"
-            status = "В очереди" if step.status == WorkflowStep.Status.QUEUED else "В работе"
-        task = step.last_message or step.title
+        state, status, task = _assignment_display(
+            step.status,
+            step.last_message,
+            step.title,
+        )
         current_project_id = step.run.project_id or (
             step.task.project_id if step.task_id else None
         )
         run_id = step.run_id
         step_id = step.pk
-    elif agent.is_on_vacation:
-        state, status, task = "idle", "В отпуске", "Новые задания не назначаются."
-        current_project_id = None
-        run_id = None
-        step_id = None
     else:
-        state, status, task = "idle", "Свободен", "Ожидает назначения задачи."
+        state, status, task = (
+            ("idle", "В отпуске", "Новые задания не назначаются.")
+            if agent.is_on_vacation
+            else ("idle", "Свободен", "Ожидает назначения задачи.")
+        )
         current_project_id = None
         run_id = None
         step_id = None
