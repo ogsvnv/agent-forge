@@ -13,6 +13,7 @@ class ProjectAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "description", "repository_url")
     readonly_fields = ("id", "created_at", "updated_at")
+    filter_horizontal = ("team_members",)
 
 
 @admin.register(ProjectTask)

@@ -22,6 +22,12 @@ class Project(models.Model):
     description = models.TextField(blank=True)
     repository_url = models.CharField(max_length=500, blank=True)
     default_branch = models.CharField(max_length=255, default="main")
+    team_members = models.ManyToManyField(
+        "agents.AgentProfile",
+        blank=True,
+        related_name="projects",
+        verbose_name="Сотрудники проекта",
+    )
     status = models.CharField(
         max_length=16,
         choices=Status.choices,
