@@ -562,10 +562,15 @@ class DshDispatchTests(TestCase):
             task_id = enqueue_dsh_execution(
                 step_id="d8c5a9b5-5c1e-49a6-b0d8-bc37e5c7a25c",
                 prompt="Implement the requested change.",
+                project_id="b7e5d50b-1e4b-4dd9-9cde-ff2ff3f4877c",
                 model="example-model",
             )
 
         self.assertEqual(task_id, "dsh-task-123")
+        self.assertEqual(
+            send_task.call_args.kwargs["kwargs"]["project_id"],
+            "b7e5d50b-1e4b-4dd9-9cde-ff2ff3f4877c",
+        )
         self.assertEqual(send_task.call_args.kwargs["queue"], "dsh")
         self.assertEqual(
             send_task.call_args.args[0],

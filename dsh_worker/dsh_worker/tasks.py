@@ -217,19 +217,29 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
     base_url: str | None = None,
     max_tokens: int | None = None,
     reasoning_effort: str | None = None,
+    project_id: str | None = None,
 ) -> dict[str, str]:
-    """Run DSH in its workspace and relay its response without doing project work."""
+    """Run DSH in a persistent project workspace or an isolated task workspace."""
     step_uuid = uuid.UUID(step_id)
+    project_uuid = uuid.UUID(project_id) if project_id else None
     task_id = str(self.request.id or uuid.uuid4())
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{task_id}"[:120]
     heartbeat_stop = threading.Event()
     heartbeat_thread = None
     workspace_root = Path(os.getenv("DSH_WORKSPACES_DIR", "/workspaces"))
-    workspace = workspace_root / str(step_uuid)
+    workspace = (
+        workspace_root / "projects" / str(project_uuid)
+        if project_uuid
+        else workspace_root / str(step_uuid)
+    )
     state_file = workspace_root / ".state" / f"{step_uuid}.json"
     dsh_home = Path(os.getenv("DSH_HOME", "/dsh-home")) / str(step_uuid)
     session_id = f"workflow-step-{step_uuid}"
-    lock_path = workspace_root / f".{step_uuid}.lock"
+    lock_path = (
+        workspace_root / f".project-{project_uuid}.lock"
+        if project_uuid
+        else workspace_root / f".{step_uuid}.lock"
+    )
 
     try:
         if not prompt.strip():
@@ -237,6 +247,7 @@ def execute_workflow_step(  # noqa: PLR0912, PLR0913, PLR0915
 
         workspace_root.mkdir(parents=True, exist_ok=True)
         workspace.mkdir(parents=True, exist_ok=True)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
         state_file.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("w", encoding="utf-8") as lock_file:
             try:

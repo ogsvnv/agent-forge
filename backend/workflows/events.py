@@ -219,7 +219,9 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
     """Persist an event, update its step, and notify connected office clients."""
     event_payload = dict(payload or {})
     with transaction.atomic():
-        step_query = WorkflowStep.objects.select_for_update().select_related("agent", "run")
+        step_query = WorkflowStep.objects.select_for_update(
+            of=("self", "agent", "run")
+        ).select_related("agent", "run", "task")
         step = step_query.get(pk=step_id)
 
         if external_id:
@@ -250,27 +252,39 @@ def record_workflow_event(  # noqa: PLR0912, PLR0913, PLR0915
                     if isinstance(value, str) and value:
                         event_payload[field] = value
 
-                if step.key == "intake" and step.run.project_id:
-                    repository_url = metadata.get("repository_url")
-                    default_branch = metadata.get("default_branch")
-                    if isinstance(repository_url, str) and isinstance(default_branch, str):
-                        from workflows.orchestration import (  # noqa: PLC0415
-                            normalize_github_repository_url,
-                            validate_base_branch,
-                        )
+                project_id = step.run.project_id
+                if project_id is None and step.task_id:
+                    project_id = step.task.project_id
+                repository_url = metadata.get("repository_url")
+                default_branch = metadata.get("default_branch")
+                if (
+                    project_id
+                    and isinstance(repository_url, str)
+                    and isinstance(default_branch, str)
+                ):
+                    from workflows.orchestration import (  # noqa: PLC0415
+                        normalize_github_repository_url,
+                        validate_base_branch,
+                    )
 
-                        normalize_github_repository_url(repository_url)
-                        validate_base_branch(default_branch)
-                        project = Project.objects.select_for_update().get(pk=step.run.project_id)
-                        update_fields = []
-                        if not project.repository_url:
-                            project.repository_url = repository_url
-                            update_fields.append("repository_url")
-                        if project.default_branch != default_branch:
-                            project.default_branch = default_branch
-                            update_fields.append("default_branch")
-                        if update_fields:
-                            project.save(update_fields=(*update_fields, "updated_at"))
+                    normalized_repository_url = normalize_github_repository_url(repository_url)
+                    validate_base_branch(default_branch)
+                    project = Project.objects.select_for_update().get(pk=project_id)
+                    update_fields = []
+                    repository_matches = not project.repository_url
+                    if project.repository_url:
+                        repository_matches = (
+                            normalize_github_repository_url(project.repository_url)
+                            == normalized_repository_url
+                        )
+                    else:
+                        project.repository_url = repository_url
+                        update_fields.append("repository_url")
+                    if repository_matches and project.default_branch != default_branch:
+                        project.default_branch = default_branch
+                        update_fields.append("default_branch")
+                    if update_fields:
+                        project.save(update_fields=(*update_fields, "updated_at"))
 
         event = WorkflowEvent.objects.create(
             step=step,
