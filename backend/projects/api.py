@@ -42,7 +42,9 @@ def _resolve_team_members(raw: object, *, default_all: bool = False):
 
 
 def _serialize_project(project: Project) -> dict:
-    team_members = project.team_members.filter(is_active=True).order_by("sort_order", "name")
+    team_members = project.team_members.filter(is_hired=True, is_active=True).order_by(
+        "sort_order", "name"
+    )
     return {
         "id": str(project.pk),
         "name": project.name,

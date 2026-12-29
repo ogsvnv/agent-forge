@@ -882,7 +882,7 @@ def _dispatch_workflow_task(task_id: str) -> bool:  # noqa: PLR0911, PLR0912
                     event_type="task.failed",
                     message=(
                         f"{agent.name} больше не может выполнять задачи: "
-                        "сотрудник не нанят или отключён."
+                        "сотрудник не нанят, отключён или не входит в команду проекта."
                     ),
                     external_id=f"task-executor-unavailable:{task.pk}",
                 )

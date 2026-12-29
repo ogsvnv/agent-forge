@@ -213,7 +213,7 @@
 
     <div class="form-actions field-wide">
       <a class="cancel-link" href="/projects">Отмена</a>
-      <button class="primary-link" type="submit" disabled={isSubmitting}>
+      <button class="primary-link" type="submit" disabled={isSubmitting || isLoadingAgents || Boolean(agentsLoadError)}>
         {isSubmitting ? "Создаём…" : "Создать проект →"}
       </button>
     </div>

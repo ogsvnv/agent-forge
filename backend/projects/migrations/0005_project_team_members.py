@@ -7,7 +7,7 @@ import django.db.models.deletion
 def populate_existing_project_teams(apps, schema_editor):
     Project = apps.get_model("projects", "Project")
     AgentProfile = apps.get_model("agents", "AgentProfile")
-    through = Project.team_members.through
+    through = Project._meta.get_field("team_members").remote_field.through
     employees = list(
         AgentProfile.objects.filter(is_hired=True, is_active=True).values_list("pk", flat=True)
     )
