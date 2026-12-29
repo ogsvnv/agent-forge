@@ -96,6 +96,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/1")
 CHANNEL_REDIS_URL = os.getenv("CHANNEL_REDIS_URL", "redis://localhost:6379/2")
 DSH_WORKER_API_TOKEN = os.getenv("DSH_WORKER_API_TOKEN", "")
+AGENT_CHAT_API_BASE_URL = os.getenv("AGENT_CHAT_API_BASE_URL", "http://127.0.0.1:18000")
 DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS = int(
     os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20")
 )

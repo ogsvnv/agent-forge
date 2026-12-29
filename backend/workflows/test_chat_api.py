@@ -4,6 +4,7 @@ import json
 import uuid
 from http import HTTPStatus
 
+from agents.models import AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -131,3 +132,38 @@ class ChatMessageApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
         self.assertTrue(ChatMessage.objects.filter(pk=message.pk).exists())
+
+    def test_create_with_agent_token(self):
+        agent_user = get_user_model().objects.create_user(username="employee")
+        AgentProfile.objects.create(
+            slug="employee",
+            name="Михаил",
+            initials="М",
+            role="Разработчик",
+            user=agent_user,
+            chat_api_token="agent-token-123",
+        )
+        self.client.logout()
+
+        response = self.client.post(
+            self.create_url,
+            data=json.dumps({"text": "Ветка создана"}),
+            content_type="application/json",
+            headers={"Authorization": "Token agent-token-123"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        self.assertEqual(response.json()["message"]["author"], "employee")
+
+    def test_create_with_unknown_token_is_unauthorized(self):
+        self.client.logout()
+
+        response = self.client.post(
+            self.create_url,
+            data=json.dumps({"text": "Привет!"}),
+            content_type="application/json",
+            headers={"Authorization": "Token wrong-token"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+        self.assertEqual(ChatMessage.objects.count(), 0)
