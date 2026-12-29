@@ -97,7 +97,7 @@ def _serialize_task(task: ProjectTask) -> dict:
     }
 
 
-def _resolve_assignment(position_value, executor_value, *, allow_vacation=False):
+def _resolve_assignment(position_value, executor_value, *, project=None, allow_vacation=False):
     """Resolve and validate a hired employee for the selected position."""
     if isinstance(position_value, bool):
         return None, None, "Выберите должность."
@@ -122,12 +122,14 @@ def _resolve_assignment(position_value, executor_value, *, allow_vacation=False)
         executor_query = executor_query.filter(is_on_vacation=False)
     executor = executor_query.first()
     if executor is None:
-        return (
-            None,
-            None,
-            "Исполнитель не найден, не нанят, находится в отпуске "
-            "или не занимает выбранную должность.",
+        message = (
+            "Исполнитель не найден, не нанят, не входит в команду проекта, "
+            "находится в отпуске или не занимает выбранную должность."
+            if project is not None
+            else "Исполнитель не найден, не нанят, находится в отпуске "
+            "или не занимает выбранную должность."
         )
+        return None, None, message
     return position, executor, None
 
 
@@ -222,14 +224,18 @@ def _list_tasks(request):
 @require_GET
 def task_options(request):
     """Return assignable employees grouped by position and available projects."""
-    employees = (
-        AgentProfile.objects.filter(
-            is_hired=True,
-            is_active=True,
-            position__isnull=False,
-        )
-        .select_related("position")
-        .order_by("position__name", "sort_order", "name")
+    employees = AgentProfile.objects.filter(
+        is_hired=True,
+        is_active=True,
+        position__isnull=False,
+    )
+    if request.GET.get("project_id"):
+        project, error = _resolve_project(request.GET["project_id"])
+        if error:
+            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        employees = employees.filter(projects=project)
+    employees = employees.select_related("position").order_by(
+        "position__name", "sort_order", "name"
     )
     grouped_positions: dict[int, dict] = {}
     for employee in employees:
@@ -302,12 +308,14 @@ def task_list(request):  # noqa: PLR0911
 
     try:
         with transaction.atomic():
-            position, executor, error = _resolve_assignment(
-                payload.get("position_id"), payload.get("executor_id")
-            )
+            project, error = _resolve_project(payload.get("project_id"))
             if error:
                 return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-            project, error = _resolve_project(payload.get("project_id"))
+            position, executor, error = _resolve_assignment(
+                payload.get("position_id"),
+                payload.get("executor_id"),
+                project=project,
+            )
             if error:
                 return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
 
@@ -425,33 +433,42 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
         updates["status"] = status
 
     assignment_fields = {"position_id", "executor_id"}
-    if assignment_fields.intersection(payload):
-        if not assignment_fields.issubset(payload):
-            return JsonResponse(
-                {"detail": "Для смены исполнителя укажите должность и исполнителя."},
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        with transaction.atomic():
-            position, executor, error = _resolve_assignment(
-                payload["position_id"],
-                payload["executor_id"],
-                allow_vacation=(
-                    str(payload["position_id"]) == str(task.position_id)
-                    and payload["executor_id"] == task.executor.slug
-                ),
-            )
-            if error:
-                return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-            task.position = position
-            task.executor = executor
-            updates["position"] = position
-            updates["executor"] = executor
+    if assignment_fields.intersection(payload) and not assignment_fields.issubset(payload):
+        return JsonResponse(
+            {"detail": "Для смены исполнителя укажите должность и исполнителя."},
+            status=HTTPStatus.BAD_REQUEST,
+        )
 
+    target_project = task.project
     if "project_id" in payload:
-        project, error = _resolve_project(payload["project_id"])
+        target_project, error = _resolve_project(payload["project_id"])
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
-        updates["project"] = project
+        updates["project"] = target_project
+
+    if assignment_fields.intersection(payload):
+        position, executor, error = _resolve_assignment(
+            payload["position_id"],
+            payload["executor_id"],
+            project=target_project,
+            allow_vacation=(
+                str(payload["position_id"]) == str(task.position_id)
+                and payload["executor_id"] == task.executor.slug
+            ),
+        )
+        if error:
+            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        task.position = position
+        task.executor = executor
+        updates["position"] = position
+        updates["executor"] = executor
+    elif target_project is not None and not target_project.team_members.filter(
+        pk=task.executor_id
+    ).exists():
+        return JsonResponse(
+            {"detail": "Текущий исполнитель не входит в команду выбранного проекта."},
+            status=HTTPStatus.BAD_REQUEST,
+        )
 
     if updates:
         for field, value in updates.items():

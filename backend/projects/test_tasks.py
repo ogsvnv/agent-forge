@@ -69,6 +69,7 @@ class ProjectTaskApiTests(TestCase):
 
     def test_create_task_assigns_employee_from_selected_position(self):
         project = Project.objects.create(name="Тестовый проект")
+        project.team_members.add(self.executor)
 
         response = self._create_task(project_id=str(project.pk))
 
@@ -89,6 +90,7 @@ class ProjectTaskApiTests(TestCase):
             repository_url="https://github.com/ogsvnv/agent-forge",
             default_branch="develop",
         )
+        project.team_members.add(self.executor)
 
         with (
             patch("workflows.tasks.dispatch_project_workflows.delay") as schedule,
@@ -279,6 +281,7 @@ class ProjectTaskApiTests(TestCase):
     @override_settings(DSH_SLOT=2)
     def test_dispatcher_allows_parallel_tasks_for_the_same_project(self):
         project = Project.objects.create(name="Общий проект")
+        project.team_members.set([self.executor, self.other_executor])
         first = self._create_task(project_id=str(project.pk))
         second = self._create_task(
             project_id=str(project.pk),
@@ -362,6 +365,14 @@ class ProjectTaskApiTests(TestCase):
             "https://github.com/ogsvnv/original-project",
         )
         self.assertEqual(project.default_branch, "develop")
+
+    def test_create_task_rejects_employee_outside_project_team(self):
+        project = Project.objects.create(name="Ограниченная команда")
+
+        response = self._create_task(project_id=str(project.pk))
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(ProjectTask.objects.exists())
 
     def test_create_task_rejects_employee_from_another_position(self):
         response = self._create_task(executor_id=self.other_executor.slug)
