@@ -26,7 +26,6 @@ class ProjectTaskAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
-
 @admin.register(ProjectMemory)
 class ProjectMemoryAdmin(admin.ModelAdmin):
     """Review and maintain project knowledge records."""
