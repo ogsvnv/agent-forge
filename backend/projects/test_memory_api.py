@@ -63,6 +63,7 @@ class ProjectMemoryApiTests(TestCase):
 
     def test_contributor_creates_only_own_draft_and_cannot_approve_it(self):
         user, profile = self._create_agent_user("memory-author", "QA Engineer")
+        self.project.team_members.add(profile)
         self.client.force_login(user)
         response = self.client.post(
             self.list_url,
@@ -90,6 +91,7 @@ class ProjectMemoryApiTests(TestCase):
 
     def test_contributor_sees_approved_and_own_drafts_only(self):
         user, profile = self._create_agent_user("memory-reader", "Developer")
+        self.project.team_members.add(profile)
         self.client.force_login(user)
         own = ProjectMemory.objects.create(
             project=self.project,
@@ -115,6 +117,7 @@ class ProjectMemoryApiTests(TestCase):
 
     def test_contributor_can_edit_own_draft_but_not_another_employee_draft(self):
         user, profile = self._create_agent_user("memory-editor", "Developer")
+        self.project.team_members.add(profile)
         self.client.force_login(user)
         own = ProjectMemory.objects.create(
             project=self.project,
@@ -201,6 +204,7 @@ class ProjectMemoryApiTests(TestCase):
         user, profile = self._create_agent_user(
             "memory-token-agent", "Developer", token="memory-token-123"
         )
+        self.project.team_members.add(profile)
         self.client.logout()
         response = self.client.post(
             self.list_url,
@@ -225,6 +229,15 @@ class ProjectMemoryApiTests(TestCase):
             self.client.get(self.list_url, {"limit": "201"}).status_code,
             HTTPStatus.BAD_REQUEST,
         )
+
+
+    def test_non_member_cannot_read_project_memory(self):
+        user, profile = self._create_agent_user("memory-outsider", "Developer")
+        self.client.force_login(user)
+
+        response = self.client.get(self.list_url)
+
+        self.assertEqual(response.status_code, HTTPStatus.FORBIDDEN)
 
 
 class ProjectMemoryApiAuthenticationTests(TestCase):
