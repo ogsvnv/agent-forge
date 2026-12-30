@@ -4,6 +4,7 @@
 import uuid
 
 from agents.models import AgentPosition, AgentProfile
+from django.conf import settings
 from django.db import models
 
 
@@ -97,3 +98,105 @@ class ProjectTask(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+
+class ProjectMemory(models.Model):
+    """Reusable knowledge owned by a project rather than an individual DSH session."""
+
+    class Kind(models.TextChoices):
+        ARCHITECTURE = "architecture", "Архитектура"
+        DECISION = "decision", "Архитектурное решение"
+        CONVENTION = "convention", "Правило разработки"
+        ISSUE = "issue", "Известная проблема"
+        EXPERIENCE = "experience", "Опыт выполнения"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Черновик"
+        APPROVED = "approved", "Утверждено"
+        ARCHIVED = "archived", "Архив"
+
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="memories",
+        verbose_name="Проект",
+    )
+    title = models.CharField(max_length=180, verbose_name="Заголовок")
+    content = models.TextField(verbose_name="Содержание")
+    kind = models.CharField(
+        max_length=24,
+        choices=Kind.choices,
+        default=Kind.EXPERIENCE,
+        verbose_name="Тип знания",
+    )
+    tags = models.JSONField(default=list, blank=True, verbose_name="Теги")
+    status = models.CharField(
+        max_length=12,
+        choices=Status.choices,
+        default=Status.DRAFT,
+        verbose_name="Статус",
+    )
+    created_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_created",
+        verbose_name="Автор (пользователь)",
+    )
+    created_by_agent = models.ForeignKey(
+        AgentProfile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_created",
+        verbose_name="Автор (сотрудник)",
+    )
+    updated_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_updated",
+        verbose_name="Изменил (пользователь)",
+    )
+    updated_by_agent = models.ForeignKey(
+        AgentProfile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_updated",
+        verbose_name="Изменил (сотрудник)",
+    )
+    approved_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_approved",
+        verbose_name="Утвердил (пользователь)",
+    )
+    approved_by_agent = models.ForeignKey(
+        AgentProfile,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="project_memories_approved",
+        verbose_name="Утвердил (сотрудник)",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-updated_at", "-created_at")
+        indexes = [
+            models.Index(
+                fields=("project", "status", "-updated_at"),
+                name="proj_memory_proj_stat_upd_idx",
+            ),
+        ]
+        verbose_name = "Запись памяти проекта"
+        verbose_name_plural = "Память проектов"
+
+    def __str__(self) -> str:
+        return f"{self.project.name}: {self.title}"
