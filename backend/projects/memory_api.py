@@ -70,11 +70,14 @@ def _project_access_error(request, project: Project):
     role, profile = _memory_role(request)
     if role in {"director", "manager"}:
         return None
-    if profile and project.team_members.filter(
-        pk=profile.pk,
-        is_hired=True,
-        is_active=True,
-    ).exists():
+    if (
+        profile
+        and project.team_members.filter(
+            pk=profile.pk,
+            is_hired=True,
+            is_active=True,
+        ).exists()
+    ):
         return None
     return JsonResponse({"detail": "Нет доступа к памяти этого проекта."}, status=403)
 
