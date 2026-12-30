@@ -154,9 +154,7 @@ class ProjectMemoryApiTests(TestCase):
 
     def test_manager_can_approve_and_archive_but_cannot_delete(self):
         position = AgentPosition.objects.get(workflow_key="project-manager")
-        user, manager = self._create_agent_user(
-            "memory-manager", position.name, position=position
-        )
+        user, manager = self._create_agent_user("memory-manager", position.name, position=position)
         draft = ProjectMemory.objects.create(
             project=self.project,
             title="Решение",
@@ -221,9 +219,7 @@ class ProjectMemoryApiTests(TestCase):
         self.assertEqual(memory.created_by_agent, profile)
 
     def test_search_requires_query_and_limit_is_bounded(self):
-        search_url = reverse(
-            "project-memory-search", kwargs={"project_id": self.project.pk}
-        )
+        search_url = reverse("project-memory-search", kwargs={"project_id": self.project.pk})
         self.assertEqual(self.client.get(search_url).status_code, HTTPStatus.BAD_REQUEST)
         self.assertEqual(
             self.client.get(self.list_url, {"limit": "201"}).status_code,
