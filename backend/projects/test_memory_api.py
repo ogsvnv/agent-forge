@@ -226,7 +226,6 @@ class ProjectMemoryApiTests(TestCase):
             HTTPStatus.BAD_REQUEST,
         )
 
-
     def test_non_member_cannot_read_project_memory(self):
         user, profile = self._create_agent_user("memory-outsider", "Developer")
         self.client.force_login(user)
