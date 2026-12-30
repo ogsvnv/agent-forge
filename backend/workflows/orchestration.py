@@ -374,6 +374,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_project_memory_api_lines(agent, project))
 
     lines.extend(
         [
