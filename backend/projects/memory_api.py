@@ -64,6 +64,21 @@ def _visible_memories(request, project: Project):
     return queryset.filter(visibility)
 
 
+
+def _project_access_error(request, project: Project):
+    """Keep project knowledge private to its team, managers, and director."""
+    role, profile = _memory_role(request)
+    if role in {"director", "manager"}:
+        return None
+    if profile and project.team_members.filter(
+        pk=profile.pk,
+        is_hired=True,
+        is_active=True,
+    ).exists():
+        return None
+    return JsonResponse({"detail": "Нет доступа к памяти этого проекта."}, status=403)
+
+
 def _actor_name(user, agent) -> str | None:
     if agent:
         return agent.name
@@ -217,6 +232,9 @@ def _list_memories(request, project: Project, *, require_query: bool = False):
 def project_memory_list(request, project_id):
     """List project knowledge or add a new draft/approved entry."""
     project = get_object_or_404(Project, pk=project_id)
+    access_error = _project_access_error(request, project)
+    if access_error:
+        return access_error
     if request.method == "GET":
         return _list_memories(request, project)
 
@@ -246,6 +264,9 @@ def project_memory_list(request, project_id):
 def project_memory_search(request, project_id):
     """Search visible project memory using case-insensitive text matching."""
     project = get_object_or_404(Project, pk=project_id)
+    access_error = _project_access_error(request, project)
+    if access_error:
+        return access_error
     return _list_memories(request, project, require_query=True)
 
 
@@ -254,6 +275,9 @@ def project_memory_search(request, project_id):
 def project_memory_detail(request, project_id, memory_id):
     """Read, update, or remove one visible project memory entry."""
     project = get_object_or_404(Project, pk=project_id)
+    access_error = _project_access_error(request, project)
+    if access_error:
+        return access_error
     memory = get_object_or_404(_visible_memories(request, project), pk=memory_id)
     role, profile = _memory_role(request)
 
