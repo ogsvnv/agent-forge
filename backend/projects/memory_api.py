@@ -16,6 +16,7 @@ MAX_MEMORY_TITLE_LENGTH = 180
 MAX_MEMORY_CONTENT_LENGTH = 20000
 MAX_MEMORY_TAGS = 20
 MAX_MEMORY_TAG_LENGTH = 40
+MAX_MEMORY_QUERY_LENGTH = 200
 DEFAULT_MEMORY_LIMIT = 100
 MAX_MEMORY_LIMIT = 200
 
@@ -130,7 +131,9 @@ def _parse_tags(value: object) -> list[str] | None:
     return tags
 
 
-def _parse_fields(payload: dict, *, partial: bool) -> tuple[dict | None, str | None]:
+def _parse_fields(  # noqa: PLR0911, PLR0912
+    payload: dict, *, partial: bool
+) -> tuple[dict | None, str | None]:
     allowed = {"title", "content", "kind", "tags", "status"}
     unknown = set(payload) - allowed
     if unknown:
@@ -192,7 +195,7 @@ def _list_memories(request, project: Project, *, require_query: bool = False):
     query = request.GET.get("q", "").strip()
     if require_query and not query:
         return JsonResponse({"detail": "Укажите поисковый запрос q."}, status=400)
-    if len(query) > 200:
+    if len(query) > MAX_MEMORY_QUERY_LENGTH:
         return JsonResponse(
             {"detail": "Поисковый запрос не должен превышать 200 символов."}, status=400
         )
@@ -228,7 +231,7 @@ def _list_memories(request, project: Project, *, require_query: bool = False):
 
 @api_chat_authorization_required
 @require_http_methods(["GET", "POST"])
-def project_memory_list(request, project_id):
+def project_memory_list(request, project_id):  # noqa: PLR0911
     """List project knowledge or add a new draft/approved entry."""
     project = get_object_or_404(Project, pk=project_id)
     access_error = _project_access_error(request, project)
@@ -271,7 +274,7 @@ def project_memory_search(request, project_id):
 
 @api_chat_authorization_required
 @require_http_methods(["GET", "PATCH", "DELETE"])
-def project_memory_detail(request, project_id, memory_id):
+def project_memory_detail(request, project_id, memory_id):  # noqa: PLR0911
     """Read, update, or remove one visible project memory entry."""
     project = get_object_or_404(Project, pk=project_id)
     access_error = _project_access_error(request, project)
