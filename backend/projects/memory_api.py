@@ -64,7 +64,6 @@ def _visible_memories(request, project: Project):
     return queryset.filter(visibility)
 
 
-
 def _project_access_error(request, project: Project):
     """Keep project knowledge private to its team, managers, and director."""
     role, profile = _memory_role(request)
