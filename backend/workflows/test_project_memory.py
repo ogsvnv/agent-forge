@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from agents.models import AgentPosition, AgentProfile
 from django.test import TestCase, override_settings
 from projects.models import Project, ProjectMemory, ProjectTask
+
 from workflows.models import WorkflowRun
 from workflows.orchestration import (
     _build_prompt,
