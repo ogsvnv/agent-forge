@@ -113,7 +113,6 @@ def _chat_token_lines(agent: AgentProfile) -> list[str]:
     ]
 
 
-
 MAX_PROJECT_MEMORY_QUERY_TOKENS = 12
 MAX_PROJECT_MEMORY_CONTEXT_LENGTH = 12000
 
@@ -183,10 +182,7 @@ def _project_memory_api_lines(agent: AgentProfile, project: Project | None) -> l
     """Tell token-enabled employees how to submit new project knowledge as a draft."""
     if project is None or not agent.chat_api_token:
         return []
-    endpoint = (
-        f"{settings.AGENT_CHAT_API_BASE_URL.rstrip('/')}"
-        f"/api/v1/projects/{project.pk}/memory/"
-    )
+    endpoint = f"{settings.AGENT_CHAT_API_BASE_URL.rstrip('/')}/api/v1/projects/{project.pk}/memory/"
     return [
         "",
         "СОХРАНЕНИЕ ЗНАНИЙ В ПАМЯТЬ ПРОЕКТА:",
