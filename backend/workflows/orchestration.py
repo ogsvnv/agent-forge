@@ -182,7 +182,8 @@ def _project_memory_api_lines(agent: AgentProfile, project: Project | None) -> l
     """Tell token-enabled employees how to submit new project knowledge as a draft."""
     if project is None or not agent.chat_api_token:
         return []
-    endpoint = f"{settings.AGENT_CHAT_API_BASE_URL.rstrip('/')}/api/v1/projects/{project.pk}/memory/"
+    base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
+    endpoint = f"{base_url}/api/v1/projects/{project.pk}/memory/"
     return [
         "",
         "СОХРАНЕНИЕ ЗНАНИЙ В ПАМЯТЬ ПРОЕКТА:",
