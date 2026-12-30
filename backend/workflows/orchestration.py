@@ -876,7 +876,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
             ]
         )
     lines.extend(_chat_token_lines(agent))
-    lines.extend(_project_memory_lines(project, f'{task.title} {task.description}'))
+    lines.extend(_project_memory_lines(project, f"{task.title} {task.description}"))
     lines.extend(_project_memory_api_lines(agent, project))
 
     dependencies = list(task.dependencies.all())
