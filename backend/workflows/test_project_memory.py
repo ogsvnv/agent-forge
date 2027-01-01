@@ -1,0 +1,112 @@
+"""Tests for project memory context passed to DSH prompts."""
+
+from types import SimpleNamespace
+
+from agents.models import AgentPosition, AgentProfile
+from django.test import TestCase, override_settings
+from projects.models import Project, ProjectMemory, ProjectTask
+
+from workflows.models import WorkflowRun
+from workflows.orchestration import (
+    _build_prompt,
+    _build_task_prompt,
+    _build_workflow_task_prompt,
+    create_workflow_task,
+)
+
+
+class ProjectMemoryPromptTests(TestCase):
+    def setUp(self):
+        self.position = AgentPosition.objects.create(name="Memory Developer")
+        self.agent = AgentProfile.objects.create(
+            slug="memory-prompt-developer",
+            name="Memory Developer",
+            initials="MD",
+            role="Developer",
+            position=self.position,
+            is_hired=True,
+        )
+        self.project = Project.objects.create(
+            name="Prompt memory project",
+            description="Project with durable knowledge.",
+        )
+
+    def _add_memory(self, title, content, status=ProjectMemory.Status.APPROVED):
+        return ProjectMemory.objects.create(
+            project=self.project,
+            title=title,
+            content=content,
+            status=status,
+        )
+
+    def test_task_prompt_receives_approved_memory_not_drafts(self):
+        self._add_memory(
+            "Правило авторизации API",
+            "Для API использовать Django Session Authentication.",
+        )
+        self._add_memory(
+            "Черновик авторизации",
+            "Не передавать этот черновик.",
+            status=ProjectMemory.Status.DRAFT,
+        )
+        task = ProjectTask.objects.create(
+            project=self.project,
+            title="Проверить авторизацию API",
+            description="Добавить тесты авторизации.",
+            position=self.position,
+            executor=self.agent,
+        )
+        prompt = _build_task_prompt(task, "memory-step", "main")
+        self.assertIn("Правило авторизации API", prompt)
+        self.assertNotIn("Черновик авторизации", prompt)
+
+    def test_workflow_task_prompt_receives_approved_memory(self):
+        self._add_memory("Архитектура", "Состояние workflow хранится в PostgreSQL.")
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Проверить workflow",
+            description="Проверить хранение workflow в PostgreSQL.",
+        )
+        prompt = _build_workflow_task_prompt(task)
+        self.assertIn("Архитектура", prompt)
+        self.assertIn("Состояние workflow хранится в PostgreSQL.", prompt)
+
+    def test_pipeline_prompt_receives_project_memory(self):
+        self._add_memory("Архитектура", "Состояние workflow хранится в PostgreSQL.")
+        run = WorkflowRun.objects.get(project=self.project)
+        spec = SimpleNamespace(
+            agent_slug="architect",
+            title="Спроектировать workflow",
+            objective="Проверить хранение состояния workflow.",
+            key="design",
+        )
+        prompt = _build_prompt(run, spec, [], "main", "memory-step", self.agent)
+        self.assertIn("Архитектура", prompt)
+
+    @override_settings(AGENT_CHAT_API_BASE_URL="http://agent-forge.local")
+    def test_prompt_includes_memory_write_api_when_token_is_issued(self):
+        self.agent.chat_api_token = "memory-agent-token"
+        self.agent.save(update_fields=("chat_api_token",))
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Сохранить опыт",
+        )
+        prompt = _build_workflow_task_prompt(task)
+        self.assertIn(
+            f"http://agent-forge.local/api/v1/projects/{self.project.pk}/memory/",
+            prompt,
+        )
+        self.assertIn("Authorization: Token memory-agent-token", prompt)
+        self.assertIn("черновик", prompt.casefold())
+
+    def test_projectless_task_does_not_receive_project_memory(self):
+        task = create_workflow_task(
+            project=None,
+            agent=self.agent,
+            title="Личная задача",
+        )
+        prompt = _build_workflow_task_prompt(task)
+        self.assertNotIn("ПАМЯТЬ ПРОЕКТА", prompt)
+        self.assertNotIn("/memory/", prompt)
