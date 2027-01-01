@@ -107,7 +107,10 @@
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
 
-    if (hours > 0) return `${hours} час. ${minutes} мин. ${seconds} сек.`;
+    if (hours > 0) {
+      const hourLabel = hours === 1 ? "час" : hours < 5 ? "часа" : "часов";
+      return `${hours} ${hourLabel} ${minutes} мин. ${seconds} сек.`;
+    }
     if (minutes > 0) return `${minutes} мин. ${seconds} сек.`;
     return `${seconds} сек.`;
   }
