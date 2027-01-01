@@ -358,7 +358,7 @@
   <section class="panel edit-panel">
     <div class="tasks-heading">
       <h2>Редактировать проект</h2>
-      <p>Учётные данные GitHub хранятся только для этого проекта и не отображаются после сохранения.</p>
+      <p>{project.project_type === "github" ? "Учётные данные GitHub хранятся только для этого проекта и не отображаются после сохранения." : "Изменения основной информации сохраняются в карточке универсального проекта."}</p>
     </div>
     <form class="edit-form" onsubmit={saveProject}>
       <div class="form-row">
