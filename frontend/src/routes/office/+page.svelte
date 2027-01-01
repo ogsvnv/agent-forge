@@ -45,6 +45,7 @@
   let agents = $state<Agent[]>([]);
   let events = $state<OfficeEvent[]>([]);
   let activeFilter: "all" | AgentState = $state("all");
+  let chatDirection: "newest" | "oldest" = $state("newest");
   let selectedAgentId: AgentId | null = $state(null);
   let zoom = $state(1);
   let isConnected = $state(false);
@@ -77,11 +78,27 @@
     return agents.find((agent) => agent.id === id);
   }
 
+  const displayedEvents: OfficeEvent[] = $derived(
+    chatDirection === "newest" ? [...events].reverse() : events
+  );
+
+  function toggleChatDirection(): void {
+    chatDirection = chatDirection === "newest" ? "oldest" : "newest";
+    void tick().then(() => {
+      if (!chatMessagesElement) return;
+      chatMessagesElement.scrollTop =
+        chatDirection === "newest" ? 0 : chatMessagesElement.scrollHeight;
+    });
+  }
+
   async function refreshOffice(): Promise<void> {
-    const keepChatAtBottom = chatMessagesElement
-      ? chatMessagesElement.scrollHeight -
-        chatMessagesElement.scrollTop -
-        chatMessagesElement.clientHeight < 80
+    const keepChatAtEdge = chatMessagesElement
+      ? chatDirection === "newest"
+        ? chatMessagesElement.scrollTop < 80
+        : chatMessagesElement.scrollHeight -
+            chatMessagesElement.scrollTop -
+            chatMessagesElement.clientHeight <
+          80
       : true;
 
     try {
@@ -102,14 +119,15 @@
         selectedProjectId = snapshot.selected_project.id;
       }
       agents = snapshot.agents;
-      events = snapshot.events.reverse();
+      events = snapshot.events;
       if (!agents.some((agent) => agent.id === selectedAgentId)) {
         selectedAgentId = agents[0]?.id ?? null;
       }
       loadError = "";
       await tick();
-      if (keepChatAtBottom && chatMessagesElement) {
-        chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+      if (keepChatAtEdge && chatMessagesElement) {
+        chatMessagesElement.scrollTop =
+          chatDirection === "newest" ? 0 : chatMessagesElement.scrollHeight;
       }
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки офиса.";
@@ -388,9 +406,24 @@
           <h2 id="chat-title">Чат команды</h2>
           <p>Сообщения и отчёты сотрудников по рабочим задачам</p>
         </div>
-        <span class="chat-live" class:disconnected={!isConnected}>
-          <i></i>{isConnected ? "LIVE" : "OFFLINE"}
-        </span>
+        <div class="chat-heading-actions">
+          <button
+            type="button"
+            class="chat-direction"
+            aria-label={chatDirection === "newest"
+              ? "Свежие записи сверху. Нажми, чтобы показать старые сверху"
+              : "Старые записи сверху. Нажми, чтобы показать свежие сверху"}
+            title={chatDirection === "newest"
+              ? "Свежие записи сверху"
+              : "Старые записи сверху"}
+            onclick={toggleChatDirection}
+          >
+            {chatDirection === "newest" ? "↓ свежие сверху" : "↑ старые сверху"}
+          </button>
+          <span class="chat-live" class:disconnected={!isConnected}>
+            <i></i>{isConnected ? "LIVE" : "OFFLINE"}
+          </span>
+        </div>
       </div>
 
       <div
@@ -402,8 +435,8 @@
       >
         {#if isLoading && events.length === 0}
           <p class="empty-events">Загружаем историю команды…</p>
-        {:else if events.length}
-          {#each events as event (event.id)}
+        {:else if displayedEvents.length}
+          {#each displayedEvents as event (event.id)}
             <article
               class="chat-message"
               class:failed={event.event_type.includes("failed")}
@@ -510,6 +543,9 @@
   .office-side { display: grid; gap: 15px; }
 
   .chat-heading { min-height: 65px; }
+  .chat-heading-actions { display: inline-flex; align-items: center; gap: 8px; }
+  .chat-direction { padding: 5px 9px; border: 1px solid #dfe7df; border-radius: 7px; color: #405748; background: #fff; cursor: pointer; font: 700 10px "Space Grotesk", sans-serif; }
+  .chat-direction:hover { border-color: #c9d9cc; background: #f3f8f2; }
   .chat-live { display: inline-flex; align-items: center; gap: 6px; color: #2d7955; font-size: 8px; font-weight: 750; letter-spacing: .8px; }
   .chat-live i { width: 6px; height: 6px; border-radius: 50%; background: #58a879; }
   .chat-live.disconnected { color: #9a7950; }
