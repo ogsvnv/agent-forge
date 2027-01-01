@@ -27,6 +27,7 @@
   };
 
   let tasks = $state<ProjectTask[]>([]);
+  let currentTime = $state(Date.now());
   let positions = $state<PositionOption[]>([]);
   let projects = $state<ProjectOption[]>([]);
   let isLoading = $state(true);
@@ -90,6 +91,27 @@
     });
   }
 
+  function formatExecutionDuration(
+    workflowStep: ProjectTask["workflow_step"]
+  ): string {
+    if (!workflowStep?.started_at) return "—";
+
+    const startedAt = Date.parse(workflowStep.started_at);
+    const finishedAt = workflowStep.finished_at
+      ? Date.parse(workflowStep.finished_at)
+      : currentTime;
+    if (!Number.isFinite(startedAt) || !Number.isFinite(finishedAt)) return "—";
+
+    const totalSeconds = Math.max(0, Math.floor((finishedAt - startedAt) / 1000));
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    if (hours > 0) return `${hours} час. ${minutes} мин. ${seconds} сек.`;
+    if (minutes > 0) return `${minutes} мин. ${seconds} сек.`;
+    return `${seconds} сек.`;
+  }
+
   function workflowStatusLabel(status: string): string {
     const labels: Record<string, string> = {
       queued: "В очереди",
@@ -140,6 +162,12 @@
         throw new Error(tasksPayload.detail || "Не удалось загрузить задачи.");
       }
       tasks = tasksPayload.tasks ?? [];
+      if (selectedTask) {
+        const refreshedTask = tasks.find((task) => task.id === selectedTask?.id);
+        if (refreshedTask) {
+          selectedTask = refreshedTask;
+        }
+      }
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки задач.";
@@ -345,7 +373,15 @@
   onMount(() => {
     void loadData();
     const refreshTimer = window.setInterval(() => void loadData(), 15000);
-    return () => window.clearInterval(refreshTimer);
+    const durationTimer = window.setInterval(() => {
+      if (tasks.some((task) => task.workflow_step?.started_at && !task.workflow_step.finished_at)) {
+        currentTime = Date.now();
+      }
+    }, 1000);
+    return () => {
+      window.clearInterval(refreshTimer);
+      window.clearInterval(durationTimer);
+    };
   });
 </script>
 
@@ -432,6 +468,7 @@
               <th>Исполнитель</th>
               <th>Статус</th>
               <th>Создана</th>
+              <th>Время выполнения</th>
               <th><span class="sr-only">Действия</span></th>
             </tr>
           </thead>
@@ -469,6 +506,10 @@
                   </select>
                 </td>
                 <td class="date-cell">{formatDate(task.created_at)}</td>
+                <td
+                  class="duration-cell"
+                  title="От получения задания DSH до его ответа"
+                >{formatExecutionDuration(task.workflow_step)}</td>
                 <td>
                   <div class="row-actions">
                     <button type="button" aria-label={"Изменить задачу " + task.title} title={task.workflow_step ? "Задача передана DSH и не редактируется" : ""} disabled={task.workflow_step !== null} onclick={() => void openEditDialog(task)}>Изменить</button>
@@ -526,6 +567,10 @@
             <h3>Выполнение DSH</h3>
             <dl class="task-details-grid">
               <div><dt>Этап</dt><dd>{workflowStatusLabel(selectedTask.workflow_step.status)}</dd></div>
+              <div>
+                <dt>Время выполнения</dt>
+                <dd>{formatExecutionDuration(selectedTask.workflow_step)}</dd>
+              </div>
               {#if selectedTask.workflow_step.started_at}
                 <div><dt>Начало</dt><dd>{formatDateTime(selectedTask.workflow_step.started_at)}</dd></div>
               {/if}
@@ -637,7 +682,7 @@
   .filter-label select { min-height: 35px; padding: 0 28px 0 10px; border: 1px solid #e1e9df; border-radius: 8px; color: #52685a; background: #fff; font: inherit; }
   .table-panel { padding: 0; overflow: hidden; }
   .table-scroll { overflow-x: auto; }
-  .tasks-table { width: 100%; min-width: 930px; border-collapse: collapse; text-align: left; }
+  .tasks-table { width: 100%; min-width: 1040px; border-collapse: collapse; text-align: left; }
   .tasks-table th { padding: 14px 13px; border-bottom: 1px solid #e9eee8; color: #93a096; background: #fafcf9; font-size: 9px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; white-space: nowrap; }
   .tasks-table td { padding: 14px 13px; border-bottom: 1px solid #edf1ec; color: #647469; font-size: 10px; vertical-align: middle; }
   .tasks-table tbody tr:last-child td { border-bottom: 0; }
@@ -650,6 +695,7 @@
   .task-title-cell .workflow-message { color: #63846b; }
   .executor-cell { color: #3e6048 !important; font-weight: 650; white-space: nowrap; }
   .date-cell { white-space: nowrap; }
+  .duration-cell { color: #52685a !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .status-select { min-height: 29px; padding: 0 22px 0 8px; border: 1px solid #e6ece5; border-radius: 7px; color: #77877b; background: #f7f9f6; font: inherit; font-size: 9px; }
   .status-select.in_progress { color: #44754e; border-color: #d7e8d7; background: #edf7ed; }
   .status-select.completed { color: #426e91; border-color: #dce8f0; background: #edf3f8; }
