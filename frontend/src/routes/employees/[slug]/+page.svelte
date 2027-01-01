@@ -22,6 +22,7 @@
     position_id: number | null;
     duties: string;
     instructions: string;
+    api_access_enabled: boolean;
     avatar_url: string;
     tasks_count: number;
     is_hired: boolean;
@@ -48,6 +49,7 @@
   let editRole = $state("");
   let editDuties = $state("");
   let editInstructions = $state("");
+  let editApiAccessEnabled = $state(false);
   let editAvatar = $state<File | null>(null);
   let editAvatarPreview = $state("");
   let removeEditAvatar = $state(false);
@@ -272,6 +274,7 @@
     editRole = employee.role;
     editDuties = employee.duties;
     editInstructions = employee.instructions;
+    editApiAccessEnabled = employee.api_access_enabled;
     editAvatar = null;
     editAvatarPreview = employee.avatar_url;
     removeEditAvatar = false;
@@ -333,6 +336,7 @@
       formData.set("name", editName.trim());
       formData.set("duties", editDuties);
       formData.set("instructions", editInstructions);
+      formData.set("api_access_enabled", String(editApiAccessEnabled));
       if (editPositionId === NEW_POSITION) {
         formData.set("role", editRole.trim());
       } else {
@@ -477,8 +481,16 @@
           Инструкция (Markdown)
           <textarea bind:value={editInstructions} rows="10" maxlength="50000"></textarea>
         </label>
+        <label class="api-access-setting">
+          <input type="checkbox" bind:checked={editApiAccessEnabled} />
+          <span>
+            <strong>Разрешить доступ к API</strong>
+            <small>Сотрудник получит токен API офисного чата в своём контексте AGENTS.md.
+              При отключении токен будет отозван.</small>
+          </span>
+        </label>
         <div class="form-footer">
-          <small>Имя, должность, обязанности, инструкция и аватар сохраняются в профиле.</small>
+          <small>Имя, должность, обязанности, инструкция, API-доступ и аватар сохраняются в профиле.</small>
           <div class="edit-actions">
             <button type="button" class="cancel-button" onclick={cancelEdit}>Отмена</button>
             <button type="submit" class="primary-link" disabled={isSavingProfile || !editName.trim()}>
@@ -670,6 +682,11 @@
   input { min-height: 40px; padding: 0 11px; }
   textarea { min-height: 75px; padding: 10px 11px; resize: vertical; line-height: 1.5; }
   input:focus, textarea:focus, select:focus { outline: 2px solid #d5e5d4; border-color: #8fb497; }
+  .edit-form label.api-access-setting { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid #e0e9de; border-radius: 9px; background: #f8fbf7; }
+  .api-access-setting input[type="checkbox"] { width: 17px; min-height: 17px; flex: 0 0 auto; margin: 0; accent-color: #52765a; }
+  .api-access-setting span { display: grid; gap: 4px; }
+  .api-access-setting strong { color: #405747; font-size: 11px; }
+  .api-access-setting small { color: #87948a; font-size: 9px; line-height: 1.5; }
   .form-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .form-footer small { color: #9aa59d; font-size: 9px; }
   .form-footer button { border: 0; cursor: pointer; }

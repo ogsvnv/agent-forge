@@ -734,7 +734,8 @@ class WorkflowTaskDispatchTests(TestCase):
 
     def test_prompt_includes_chat_token_when_issued(self):
         self.agent.chat_api_token = "agent-token-123"
-        self.agent.save(update_fields=("chat_api_token",))
+        self.agent.api_access_enabled = True
+        self.agent.save(update_fields=("chat_api_token", "api_access_enabled"))
         task = create_workflow_task(
             project=self.project,
             agent=self.agent,
@@ -745,6 +746,19 @@ class WorkflowTaskDispatchTests(TestCase):
 
         self.assertIn("Authorization: Token agent-token-123", prompt)
         self.assertIn("/api/v1/chat/messages/", prompt)
+
+    def test_prompt_omits_chat_token_when_access_is_disabled(self):
+        self.agent.chat_api_token = "stale-token"
+        self.agent.save(update_fields=("chat_api_token",))
+        task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Disabled API token",
+        )
+
+        prompt = _build_workflow_task_prompt(task)
+
+        self.assertNotIn("Authorization: Token", prompt)
 
     def test_prompt_omits_chat_token_when_not_issued(self):
         task = create_workflow_task(

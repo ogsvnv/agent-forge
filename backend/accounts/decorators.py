@@ -31,7 +31,11 @@ def api_chat_authorization_required(view):
             token = header.removeprefix("Token ").strip()
             if token:
                 profile = (
-                    AgentProfile.objects.filter(chat_api_token=token, user__isnull=False)
+                    AgentProfile.objects.filter(
+                        chat_api_token=token,
+                        api_access_enabled=True,
+                        user__isnull=False,
+                    )
                     .select_related("user")
                     .first()
                 )
