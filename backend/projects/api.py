@@ -89,7 +89,7 @@ def _string_field(payload: dict, field: str, default: str = ""):
     return value.strip()
 
 
-def _validate_common_fields(fields: dict):  # noqa: PLR0911
+def _validate_common_fields(fields: dict):
     """Validate shared fields; return an error detail string or None."""
     if "name" in fields and not fields["name"]:
         return "Укажите название проекта."
