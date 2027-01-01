@@ -34,6 +34,11 @@
   let notice = $state("");
   let filterStatus = $state("all");
   let taskDialog: HTMLDialogElement | undefined;
+  let detailDialog: HTMLDialogElement | undefined;
+  let selectedTask = $state<ProjectTask | null>(null);
+  let detailLoading = $state(false);
+  let detailError = $state("");
+  let detailRequestId = 0;
   let editingTaskId = $state<number | null>(null);
   let title = $state("");
   let description = $state("");
@@ -73,6 +78,29 @@
       month: "short",
       year: "numeric"
     });
+  }
+
+  function formatDateTime(value: string): string {
+    return new Date(value).toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  function workflowStatusLabel(status: string): string {
+    const labels: Record<string, string> = {
+      queued: "В очереди",
+      running: "В работе",
+      review: "На ревью",
+      waiting: "Ожидает подтверждения",
+      succeeded: "Завершена",
+      failed: "Ошибка",
+      cancelled: "Отменена"
+    };
+    return labels[status] ?? status;
   }
 
   async function loadTaskOptions(selectedProjectId: string): Promise<void> {
@@ -117,6 +145,39 @@
       loadError = error instanceof Error ? error.message : "Ошибка загрузки задач.";
     } finally {
       isLoading = false;
+    }
+  }
+
+  async function openTaskDetails(task: ProjectTask): Promise<void> {
+    const requestId = ++detailRequestId;
+    selectedTask = task;
+    detailError = "";
+    detailLoading = true;
+    detailDialog?.showModal();
+
+    try {
+      const response = await fetch("/api/v1/tasks/" + task.id + "/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        task?: ProjectTask;
+        detail?: string;
+      } | null;
+      if (!response.ok || !payload?.task) {
+        throw new Error(payload?.detail || "Не удалось загрузить задачу.");
+      }
+      if (requestId === detailRequestId) {
+        selectedTask = payload.task;
+      }
+    } catch (error) {
+      if (requestId === detailRequestId) {
+        detailError = error instanceof Error ? error.message : "Ошибка загрузки задачи.";
+      }
+    } finally {
+      if (requestId === detailRequestId) {
+        detailLoading = false;
+      }
     }
   }
 
@@ -378,7 +439,12 @@
             {#each filteredTasks as task (task.id)}
               <tr>
                 <td class="task-title-cell">
-                  <strong>{task.title}</strong>
+                  <button
+                    class="task-detail-link"
+                    type="button"
+                    aria-label={"Открыть задачу " + task.title}
+                    onclick={() => void openTaskDetails(task)}
+                  >{task.title}</button>
                   {#if task.description}<small>{task.description}</small>{/if}
                   {#if task.workflow_step?.last_message}
                     <small class="workflow-message">{task.workflow_step.last_message}</small>
@@ -417,6 +483,78 @@
     </div>
   {/if}
 </section>
+
+<dialog
+  bind:this={detailDialog}
+  class="task-dialog task-detail-dialog"
+  aria-labelledby="task-detail-title"
+>
+  {#if selectedTask}
+    <div class="task-form">
+      <div class="dialog-heading">
+        <div>
+          <span class="eyebrow">TASK DETAILS · #{selectedTask.id}</span>
+          <h2 id="task-detail-title">{selectedTask.title}</h2>
+          <p>{selectedTask.status_label}</p>
+        </div>
+        <button class="dialog-close" type="button" aria-label="Закрыть" onclick={() => detailDialog?.close()}>×</button>
+      </div>
+
+      {#if detailLoading}
+        <p class="detail-state">Загружаем подробности задачи…</p>
+      {:else if detailError}
+        <div class="notice error" role="alert">{detailError}</div>
+      {:else}
+        <dl class="task-details-grid">
+          <div><dt>Проект</dt><dd>{selectedTask.project?.name ?? "Без проекта"}</dd></div>
+          <div><dt>Должность</dt><dd>{selectedTask.position.name}</dd></div>
+          <div><dt>Исполнитель</dt><dd>{selectedTask.executor.name}</dd></div>
+          <div><dt>Статус задачи</dt><dd>{selectedTask.status_label}</dd></div>
+          <div><dt>Создана</dt><dd>{formatDateTime(selectedTask.created_at)}</dd></div>
+          <div><dt>Обновлена</dt><dd>{formatDateTime(selectedTask.updated_at)}</dd></div>
+        </dl>
+
+        {#if selectedTask.description}
+          <section class="detail-section">
+            <h3>Описание</h3>
+            <p class="detail-copy">{selectedTask.description}</p>
+          </section>
+        {/if}
+
+        {#if selectedTask.workflow_step}
+          <section class="detail-section">
+            <h3>Выполнение DSH</h3>
+            <dl class="task-details-grid">
+              <div><dt>Этап</dt><dd>{workflowStatusLabel(selectedTask.workflow_step.status)}</dd></div>
+              {#if selectedTask.workflow_step.started_at}
+                <div><dt>Начало</dt><dd>{formatDateTime(selectedTask.workflow_step.started_at)}</dd></div>
+              {/if}
+              {#if selectedTask.workflow_step.finished_at}
+                <div><dt>Завершение</dt><dd>{formatDateTime(selectedTask.workflow_step.finished_at)}</dd></div>
+              {/if}
+            </dl>
+            {#if selectedTask.workflow_step.last_message}
+              <div class="detail-section">
+                <h4>Последнее сообщение</h4>
+                <p class="detail-copy">{selectedTask.workflow_step.last_message}</p>
+              </div>
+            {/if}
+            {#if selectedTask.workflow_step.result}
+              <div class="detail-section">
+                <h4>Результат</h4>
+                <pre class="task-result">{selectedTask.workflow_step.result}</pre>
+              </div>
+            {/if}
+          </section>
+        {/if}
+      {/if}
+
+      <div class="dialog-actions">
+        <button class="secondary-button" type="button" onclick={() => detailDialog?.close()}>Закрыть</button>
+      </div>
+    </div>
+  {/if}
+</dialog>
 
 <dialog bind:this={taskDialog} class="task-dialog">
   <form class="task-form" onsubmit={saveTask}>
@@ -505,7 +643,9 @@
   .tasks-table tbody tr:last-child td { border-bottom: 0; }
   .tasks-table tbody tr:hover { background: #fbfdfb; }
   .tasks-table .task-title-cell { min-width: 190px; max-width: 280px; }
-  .task-title-cell strong { display: block; color: #3f5747; font-size: 11px; font-weight: 650; }
+  .task-detail-link { display: block; max-width: 100%; padding: 0; border: 0; color: #3f5747; background: transparent; cursor: pointer; font: inherit; font-size: 11px; font-weight: 650; text-align: left; }
+  .task-detail-link:hover { color: #52765a; text-decoration: underline; text-underline-offset: 3px; }
+  .task-detail-link:focus-visible { outline: 2px solid #9eb99f; outline-offset: 3px; border-radius: 2px; }
   .task-title-cell small { display: -webkit-box; overflow: hidden; margin-top: 5px; color: #97a39a; font-size: 9px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .task-title-cell .workflow-message { color: #63846b; }
   .executor-cell { color: #3e6048 !important; font-weight: 650; white-space: nowrap; }
@@ -528,6 +668,16 @@
   .task-dialog { width: min(620px, calc(100% - 30px)); max-height: 88vh; overflow-y: auto; padding: 0; border: 1px solid #dfe8df; border-radius: 16px; color: #34473b; box-shadow: 0 24px 80px #172d1d30; }
   .task-dialog::backdrop { background: #14251c70; backdrop-filter: blur(3px); }
   .task-form { display: grid; gap: 14px; padding: 22px; }
+  .task-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+  .task-details-grid > div { min-width: 0; padding: 11px 12px; border: 1px solid #e8eee7; border-radius: 9px; background: #fbfdfb; }
+  .task-details-grid dt { margin-bottom: 5px; color: #8a988d; font-size: 9px; }
+  .task-details-grid dd { margin: 0; color: #405747; font-size: 11px; font-weight: 650; overflow-wrap: anywhere; }
+  .detail-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid #edf0ec; }
+  .detail-section h3 { margin: 0; color: #405747; font-size: 12px; font-weight: 700; }
+  .detail-section h4 { margin: 0; color: #627568; font-size: 10px; font-weight: 700; }
+  .detail-copy { margin: 0; color: #66766b; font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .task-result { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border-radius: 8px; color: #52685a; background: #f5f8f4; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .detail-state { margin: 0; padding: 16px 0; color: #87948a; font-size: 11px; }
   .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 3px; }
   .dialog-heading h2 { margin: 5px 0; color: #344b3c; font: 600 19px "Space Grotesk", sans-serif; }
   .dialog-heading p { margin: 0; color: #87948a; font-size: 10px; line-height: 1.5; }
@@ -555,7 +705,7 @@
     .summary-grid { gap: 9px; }
     .summary-card { padding: 14px; }
     .summary-card strong { font-size: 21px; }
-    .assignment-grid { grid-template-columns: 1fr; }
+    .assignment-grid, .task-details-grid { grid-template-columns: 1fr; }
     .task-form { padding: 17px; }
   }
 </style>
