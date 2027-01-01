@@ -113,6 +113,28 @@ def _chat_token_lines(agent: AgentProfile) -> list[str]:
     ]
 
 
+def _task_api_lines(agent: AgentProfile, project: Project | None) -> list[str]:
+    """Tell token-enabled employees how to create follow-up tasks via the API."""
+    if not agent.api_access_enabled or not agent.chat_api_token:
+        return []
+    base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
+    project_part = f'project_id: "{project.pk}"' if project is not None else "project_id: null"
+    return [
+        "",
+        "СОЗДАНИЕ ЗАДАЧ ЧЕРЕЗ API:",
+        f"POST {base_url}/api/v1/tasks/ с заголовком Authorization: Token {agent.chat_api_token}.",
+        'JSON: {"title": "Краткий заголовок", "description": "Полное описание, '
+        'критерии готовности", ' + project_part + ", "
+        '"position_id": <id должности>, "executor_id": "<slug исполнителя>"}.',
+        f"Доступные должности и исполнители: GET {base_url}/api/v1/tasks/options/"
+        f"/?project_id={project.pk if project is not None else ''} "
+        "с тем же заголовком Authorization.",
+        "Исполнитель должен быть нанят, не в отпуске и входить в команду проекта. "
+        "Описание — не длиннее 5000 символов. Успешный ответ — 201 и id созданной "
+        "задачи; при ошибке не выдумывай, что задача создана, а укажи это в отчёте.",
+    ]
+
+
 MAX_PROJECT_MEMORY_QUERY_TOKENS = 12
 MAX_PROJECT_MEMORY_CONTEXT_LENGTH = 12000
 
@@ -224,6 +246,8 @@ def _github_access_lines(project) -> list[str]:
         "в чате, коммитах и отчётах."
     )
     return lines
+
+
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -262,6 +286,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_api_lines(agent, project))
     if previous_steps:
         lines.extend(["", "РЕЗУЛЬТАТЫ ПРЕДЫДУЩИХ СОТРУДНИКОВ:"])
@@ -392,6 +417,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_api_lines(agent, project))
 
     lines.extend(
@@ -892,6 +918,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_lines(project, f"{task.title} {task.description}"))
     lines.extend(_project_memory_api_lines(agent, project))
 

@@ -632,3 +632,68 @@ class ProjectTaskApiTests(TestCase):
         response = self.client.get(reverse("project-task-detail", kwargs={"task_id": 999999}))
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
+
+
+class TokenTaskCreationTests(TestCase):
+    """Agents with an API token can create tasks (e.g. developer -> reviewer)."""
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username="token-agent", password="test-pass-123"
+        )
+        self.author = AgentProfile.objects.create(
+            slug="token-agent",
+            name="Автор по токену",
+            initials="АТ",
+            role="Разработчик",
+            position=AgentPosition.objects.create(name="Разработчик по токену"),
+            is_hired=True,
+            user=user,
+            chat_api_token="token-agent-123",
+            api_access_enabled=True,
+        )
+        self.position = AgentPosition.objects.create(name="Ревьювер по токену")
+        self.executor = AgentProfile.objects.create(
+            slug="token-reviewer",
+            name="Ревьювер по токену",
+            initials="РТ",
+            role=self.position.name,
+            position=self.position,
+            is_hired=True,
+        )
+        self.project = Project.objects.create(name="Проект токена")
+        self.project.team_members.add(self.executor)
+
+    def test_create_task_with_agent_token(self):
+        response = self.client.post(
+            reverse("project-task-list"),
+            data={
+                "title": "Ревью PR",
+                "description": "Проверить pull request.",
+                "project_id": str(self.project.pk),
+                "position_id": self.position.pk,
+                "executor_id": self.executor.slug,
+            },
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Token token-agent-123",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        self.assertEqual(ProjectTask.objects.get().executor, self.executor)
+
+    def test_task_options_with_agent_token(self):
+        response = self.client.get(
+            reverse("project-task-options"),
+            {"project_id": str(self.project.pk)},
+            HTTP_AUTHORIZATION="Token token-agent-123",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertIn(self.executor.slug, str(response.json()))
+
+    def test_create_task_rejects_unknown_token(self):
+        response = self.client.post(
+            reverse("project-task-list"),
+            data={"title": "x", "description": "y"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Token unknown-token",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
