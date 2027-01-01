@@ -92,6 +92,23 @@ class DshWorkerApiTests(TestCase):
         self.assertIsNotNone(self.step.heartbeat_at)
         self.assertEqual(self.step.dsh_session_id, "session-1")
 
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_worker_api_is_exempt_from_https_redirect(self):
+        # The dsh-worker talks to the backend over plain HTTP on loopback;
+        # the internal API must answer directly instead of 301-redirecting
+        # to HTTPS (which urllib cannot follow for POSTs).
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-https-exempt",
+            },
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertEqual(response.json()["step_status"], WorkflowStep.Status.RUNNING)
+
     def test_heartbeat_updates_only_for_current_worker(self):
         self.post(
             self.event_url,
