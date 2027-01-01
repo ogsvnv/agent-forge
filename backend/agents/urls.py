@@ -9,8 +9,10 @@ from agents.api import (
     agent_task_list,
     position_list,
 )
+from agents.capabilities_api import api_capabilities
 
 urlpatterns = [
+    path("capabilities/", api_capabilities, name="api-capabilities"),
     path("positions/", position_list, name="agent-positions"),
     path("agents/", agent_list, name="agents-list"),
     path("agents/<slug:agent_slug>/", agent_detail, name="agent-detail"),

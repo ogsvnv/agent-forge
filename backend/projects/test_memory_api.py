@@ -32,6 +32,7 @@ class ProjectMemoryApiTests(TestCase):
             position=position,
             user=user,
             chat_api_token=token,
+            api_access_enabled=bool(token),
             is_hired=True,
         )
         return user, profile

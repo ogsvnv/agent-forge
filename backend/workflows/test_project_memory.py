@@ -87,7 +87,8 @@ class ProjectMemoryPromptTests(TestCase):
     @override_settings(AGENT_CHAT_API_BASE_URL="http://agent-forge.local")
     def test_prompt_includes_memory_write_api_when_token_is_issued(self):
         self.agent.chat_api_token = "memory-agent-token"
-        self.agent.save(update_fields=("chat_api_token",))
+        self.agent.api_access_enabled = True
+        self.agent.save(update_fields=("chat_api_token", "api_access_enabled"))
         task = create_workflow_task(
             project=self.project,
             agent=self.agent,
