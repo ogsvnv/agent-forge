@@ -25,7 +25,7 @@ def _schedule_project_dispatch() -> None:
 @receiver(post_save, sender=Project, dispatch_uid="projects.create_initial_workflow")
 def create_project_workflow(sender, instance, created, raw=False, **kwargs):
     """Persist a project workflow once and schedule its first employee assignment."""
-    if raw or not created:
+    if raw or not created or instance.project_type != Project.Type.GITHUB:
         return
     from workflows.models import WorkflowRun  # noqa: PLC0415
 

@@ -7,6 +7,7 @@ from agents.models import AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from workflows.models import WorkflowRun
 
 from projects.models import Project
 
@@ -42,6 +43,46 @@ class ProjectApiTests(TestCase):
         self.assertEqual(project.default_branch, "develop")
         self.assertEqual(project.status, Project.Status.PLANNED)
         self.assertNotIn("stages", payload)
+
+    def test_universal_project_creation_api_persists_context_without_github_workflow(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "project_type": "universal",
+                "name": "Market research",
+                "direction": "Исследования",
+                "goal": "Оценить рынок онлайн-образования.",
+                "expected_result": "Отчёт с оценкой рынка и рекомендациями.",
+                "success_criteria": "Есть источники и проверяемые расчёты.",
+                "initial_context": "Исследование для нового продукта.",
+                "constraints": "Не использовать неподтверждённые цифры.",
+                "reference_materials": "https://example.com/research",
+                "instructions": "Ссылаться на первоисточники.",
+                "team_member_ids": [],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        payload = response.json()["project"]
+        project = Project.objects.get(pk=payload["id"])
+        self.assertEqual(project.project_type, Project.Type.UNIVERSAL)
+        self.assertEqual(project.direction, "Исследования")
+        self.assertEqual(project.goal, "Оценить рынок онлайн-образования.")
+        self.assertEqual(project.expected_result, "Отчёт с оценкой рынка и рекомендациями.")
+        self.assertEqual(payload["project_type_label"], "Универсальный")
+        self.assertEqual(project.repository_url, "")
+        self.assertFalse(WorkflowRun.objects.filter(project=project).exists())
+
+    def test_universal_project_requires_goal_and_expected_result(self):
+        response = self.client.post(
+            reverse("projects-list"),
+            data={"project_type": "universal", "name": "Research"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.filter(name="Research").exists())
 
     def test_project_creation_api_defaults_empty_branch_to_main(self):
         response = self.client.post(
@@ -258,6 +299,29 @@ class ProjectApiTests(TestCase):
         project.refresh_from_db()
         self.assertEqual(project.github_token, "new-token")
         self.assertEqual(project.github_ssh_private_key, "old-key")
+
+    def test_project_patch_updates_universal_context_fields(self):
+        project = Project.objects.create(
+            name="Research",
+            project_type=Project.Type.UNIVERSAL,
+            goal="Old goal",
+        )
+
+        response = self.client.patch(
+            reverse("project-detail", kwargs={"project_id": project.pk}),
+            data={
+                "goal": "New goal",
+                "expected_result": "A decision-ready report",
+                "constraints": "Use verifiable sources",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        project.refresh_from_db()
+        self.assertEqual(project.goal, "New goal")
+        self.assertEqual(project.expected_result, "A decision-ready report")
+        self.assertEqual(project.constraints, "Use verifiable sources")
 
     def test_project_patch_empty_credential_clears_it(self):
         project = Project.objects.create(github_token="old-token")

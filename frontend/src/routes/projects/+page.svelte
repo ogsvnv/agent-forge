@@ -5,6 +5,7 @@
     id: string;
     name: string;
     description: string;
+    project_type_label: string;
     repository_url: string;
     default_branch: string;
     status: string;
@@ -104,6 +105,7 @@
         <a class="panel project-card" href={"/projects/" + project.id}>
           <div class="card-topline">
             <span class="project-mark">AF</span>
+            <span class="type-badge">{project.project_type_label}</span>
             <span class={"status-badge " + project.status}>{project.status_label}</span>
           </div>
           <h3>{project.name}</h3>
@@ -139,6 +141,7 @@
   .project-card:hover { transform: translateY(-2px); border-color: #cdddcf; box-shadow: 0 9px 24px #253b2c10; }
   .card-topline { display: flex; align-items: center; justify-content: space-between; }
   .project-mark { display: grid; width: 35px; height: 35px; place-items: center; border-radius: 10px; color: #315840; background: #e8f0e5; font: 700 10px "Space Grotesk", sans-serif; }
+  .type-badge { margin-left: auto; padding: 6px 9px; border-radius: 20px; color: #5d7180; background: #edf3f6; font-size: 9px; font-weight: 650; }
   .status-badge { padding: 6px 9px; border-radius: 20px; color: #7f8b82; background: #f0f2ef; font-size: 9px; font-weight: 650; }
   .status-badge.active { color: #34734c; background: #edf7ed; }
   .status-badge.completed { color: #426e91; background: #edf3f8; }

@@ -266,6 +266,28 @@ def _github_access_lines(project) -> list[str]:
     return lines
 
 
+def _project_context_lines(project) -> list[str]:
+    """Return the additional brief shared with employees on a project."""
+    fields = (
+        ("Направление", project.direction),
+        ("Цель проекта", project.goal),
+        ("Ожидаемый результат", project.expected_result),
+        ("Критерии успешного выполнения", project.success_criteria),
+        ("Исходная информация", project.initial_context),
+        ("Ограничения", project.constraints),
+        ("Материалы и ссылки", project.reference_materials),
+        ("Дополнительные инструкции", project.instructions),
+    )
+    populated = [(label, value.strip()) for label, value in fields if value.strip()]
+    if not populated:
+        return []
+
+    lines = ["", "КОНТЕКСТ ПРОЕКТА:"]
+    for label, value in populated:
+        lines.extend([f"{label}:", value])
+    return lines
+
+
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -290,6 +312,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
         f"Задача: {spec.title}.",
         f"Цель этапа: {spec.objective}",
     ]
+    lines.extend(_project_context_lines(project))
     lines.extend(_project_memory_lines(project, f"{spec.title} {spec.objective}"))
     if project.has_github_credentials:
         lines.extend(_github_access_lines(project))
@@ -406,6 +429,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
                 f"Описание проекта: {project.description or 'Не указано.'}",
             ]
         )
+        lines.extend(_project_context_lines(project))
         if project.repository_url:
             repository_url = normalize_github_repository_url(project.repository_url)
             lines.extend(
@@ -911,6 +935,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
                 f"Описание проекта: {project.description or 'Не указано.'}",
             ]
         )
+        lines.extend(_project_context_lines(project))
         if project.repository_url:
             lines.extend(
                 [

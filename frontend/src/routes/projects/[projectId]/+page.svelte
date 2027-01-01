@@ -6,6 +6,16 @@
     id: string;
     name: string;
     description: string;
+    project_type: string;
+    project_type_label: string;
+    direction: string;
+    goal: string;
+    expected_result: string;
+    success_criteria: string;
+    initial_context: string;
+    constraints: string;
+    reference_materials: string;
+    instructions: string;
     repository_url: string;
     default_branch: string;
     status: string;
@@ -300,6 +310,10 @@
   <section class="panel project-overview">
     <div class="overview-main">
       <div>
+        <span class="label">ТИП ПРОЕКТА</span>
+        <strong class="project-status">{project.project_type_label}</strong>
+      </div>
+      <div>
         <span class="label">СТАТУС ПРОЕКТА</span>
         <strong class="project-status">{project.status_label}</strong>
       </div>
@@ -313,12 +327,33 @@
           {/if}
         </div>
       {/if}
-      <div>
-        <span class="label">ОСНОВНАЯ ВЕТКА</span>
-        <strong class="branch">{project.default_branch}</strong>
-      </div>
+      {#if project.project_type === "github"}
+        <div>
+          <span class="label">ОСНОВНАЯ ВЕТКА</span>
+          <strong class="branch">{project.default_branch}</strong>
+        </div>
+      {/if}
     </div>
   </section>
+
+  {#if project.project_type === "universal"}
+    <section class="panel brief-panel">
+      <div class="tasks-heading">
+        <h2>Задача и контекст</h2>
+        {#if project.direction}<p>{project.direction}</p>{/if}
+      </div>
+      <div class="brief-grid">
+        <div><span>ЦЕЛЬ</span><p>{project.goal}</p></div>
+        <div><span>ОЖИДАЕМЫЙ РЕЗУЛЬТАТ</span><p>{project.expected_result}</p></div>
+        {#if project.success_criteria}<div><span>КРИТЕРИИ УСПЕХА</span><p>{project.success_criteria}</p></div>{/if}
+        {#if project.initial_context}<div><span>ИСХОДНАЯ ИНФОРМАЦИЯ</span><p>{project.initial_context}</p></div>{/if}
+        {#if project.constraints}<div><span>ОГРАНИЧЕНИЯ</span><p>{project.constraints}</p></div>{/if}
+        {#if project.reference_materials}<div><span>МАТЕРИАЛЫ И ССЫЛКИ</span><p>{project.reference_materials}</p></div>{/if}
+        {#if project.instructions}<div><span>ДОПОЛНИТЕЛЬНЫЕ ИНСТРУКЦИИ</span><p>{project.instructions}</p></div>{/if}
+      </div>
+    </section>
+  {/if}
+
 
   <section class="panel edit-panel">
     <div class="tasks-heading">
@@ -339,19 +374,22 @@
             {/each}
           </select>
         </label>
-        <label>
-          Основная ветка
-          <input bind:value={editDefaultBranch} maxlength="255" />
-        </label>
+        {#if project.project_type === "github"}
+          <label>
+            Основная ветка
+            <input bind:value={editDefaultBranch} maxlength="255" />
+          </label>
+        {/if}
       </div>
       <label class="form-wide">
         Описание
         <textarea bind:value={editDescription} rows="3"></textarea>
       </label>
-      <label class="form-wide">
-        GitHub Repository
-        <input bind:value={editRepositoryUrl} maxlength="500" />
-      </label>
+      {#if project.project_type === "github"}
+        <label class="form-wide">
+          GitHub Repository
+          <input bind:value={editRepositoryUrl} maxlength="500" />
+        </label>
       <label class="form-wide">
         SSH-ключ для GitHub (приватный){" "}
         {#if project.has_github_ssh_key}
@@ -376,7 +414,8 @@
           autocomplete="off"
           placeholder="Оставьте пустым, чтобы не менять"
         />
-      </label>
+        </label>
+      {/if}
       {#if editError}
         <p class="form-error">{editError}</p>
       {/if}
@@ -564,6 +603,11 @@
   .form-error { margin: 0; color: #a45e55; font-size: 12px; }
   .task-form button { justify-self: start; border: 1px solid #244d3b; border-radius: 8px; background: #244d3b; color: #fff; padding: 8px 14px; font-weight: 650; }
   .task-form button:disabled { opacity: 0.6; }
+  .brief-panel { margin-top: 20px; padding: 20px; }
+  .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 22px; margin-top: 18px; }
+  .brief-grid > div { min-width: 0; }
+  .brief-grid span { color: #9aa59d; font-size: 8px; font-weight: 750; letter-spacing: 1.1px; }
+  .brief-grid p { margin: 6px 0 0; color: #435b49; font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
   .edit-panel { margin-top: 20px; padding: 20px; }
   .edit-form { display: grid; gap: 12px; margin-top: 16px; }
   .edit-form label { display: grid; gap: 6px; color: #87948a; font-size: 11px; font-weight: 650; }
@@ -578,5 +622,6 @@
   @media (max-width: 700px) {
     .overview-main { grid-template-columns: 1fr 1fr; }
     .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .brief-grid { grid-template-columns: 1fr; }
   }
 </style>

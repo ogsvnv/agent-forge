@@ -9,7 +9,11 @@ from django.db import models
 
 
 class Project(models.Model):
-    """A repository-backed or planned software project managed by the team."""
+    """A managed project with an optional GitHub repository and reusable context."""
+
+    class Type(models.TextChoices):
+        GITHUB = "github", "GitHub"
+        UNIVERSAL = "universal", "Универсальный"
 
     class Status(models.TextChoices):
         PLANNED = "planned", "Запланирован"
@@ -20,7 +24,16 @@ class Project(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=160)
+    project_type = models.CharField(max_length=16, choices=Type.choices, default=Type.GITHUB)
     description = models.TextField(blank=True)
+    direction = models.CharField(max_length=120, blank=True)
+    goal = models.TextField(blank=True)
+    expected_result = models.TextField(blank=True)
+    success_criteria = models.TextField(blank=True)
+    initial_context = models.TextField(blank=True)
+    constraints = models.TextField(blank=True)
+    reference_materials = models.TextField(blank=True)
+    instructions = models.TextField(blank=True)
     repository_url = models.CharField(max_length=500, blank=True)
     default_branch = models.CharField(max_length=255, default="main")
     # Per-project GitHub credentials. Stored write-only: the public API never

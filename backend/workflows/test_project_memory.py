@@ -60,6 +60,43 @@ class ProjectMemoryPromptTests(TestCase):
         self.assertIn("Правило авторизации API", prompt)
         self.assertNotIn("Черновик авторизации", prompt)
 
+    def test_prompts_include_universal_project_brief(self):
+        self.project.project_type = Project.Type.UNIVERSAL
+        self.project.direction = "Исследования"
+        self.project.goal = "Сравнить три рыночных сценария."
+        self.project.expected_result = "Обоснованная рекомендация."
+        self.project.constraints = "Не использовать неподтверждённые данные."
+        self.project.save()
+
+        workflow_task = create_workflow_task(
+            project=self.project,
+            agent=self.agent,
+            title="Подготовить анализ",
+        )
+        workflow_task_prompt = _build_workflow_task_prompt(workflow_task)
+
+        project_task = ProjectTask.objects.create(
+            project=self.project,
+            title="Проверить расчёты",
+            position=self.position,
+            executor=self.agent,
+        )
+        task_prompt = _build_task_prompt(project_task, "universal-task", "main")
+
+        run = WorkflowRun.objects.get(project=self.project)
+        spec = SimpleNamespace(
+            agent_slug="project-manager",
+            title="Сформировать план",
+            objective="Подготовить план исследования.",
+            key="intake",
+        )
+        pipeline_prompt = _build_prompt(run, spec, [], "main", "universal-pipeline", self.agent)
+
+        for prompt in (workflow_task_prompt, task_prompt, pipeline_prompt):
+            self.assertIn("Сравнить три рыночных сценария.", prompt)
+            self.assertIn("Обоснованная рекомендация.", prompt)
+            self.assertIn("Не использовать неподтверждённые данные.", prompt)
+
     def test_workflow_task_prompt_receives_approved_memory(self):
         self._add_memory("Архитектура", "Состояние workflow хранится в PostgreSQL.")
         task = create_workflow_task(
