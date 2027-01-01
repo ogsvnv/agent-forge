@@ -119,6 +119,38 @@ class ProjectMemoryPromptTests(TestCase):
         self.assertIn("Authorization: Token task-agent-token", prompt)
         self.assertIn("executor_id", prompt)
 
+    @override_settings(AGENT_CHAT_API_BASE_URL="http://agent-forge.local")
+    def test_prompt_includes_capabilities_discovery_hint(self):
+        self.agent.chat_api_token = "discovery-agent-token"
+        self.agent.api_access_enabled = True
+        self.agent.save(update_fields=("chat_api_token", "api_access_enabled"))
+        task = ProjectTask.objects.create(
+            project=self.project,
+            title="Проверить discovery",
+            description="Сверить эндпойнты.",
+            position=self.position,
+            executor=self.agent,
+        )
+        prompt = _build_task_prompt(task, "discovery-step", "main")
+        self.assertIn("http://agent-forge.local/api/v1/capabilities/", prompt)
+        self.assertIn("http://agent-forge.local/api/schema/", prompt)
+        self.assertIn("Authorization: Token discovery-agent-token", prompt)
+
+    def test_prompt_omits_discovery_hint_when_api_access_disabled(self):
+        self.agent.chat_api_token = "disabled-agent-token"
+        self.agent.api_access_enabled = False
+        self.agent.save(update_fields=("chat_api_token", "api_access_enabled"))
+        task = ProjectTask.objects.create(
+            project=self.project,
+            title="Без доступа",
+            description="Проверка.",
+            position=self.position,
+            executor=self.agent,
+        )
+        prompt = _build_task_prompt(task, "disabled-step", "main")
+        self.assertNotIn("/api/v1/capabilities/", prompt)
+        self.assertNotIn("disabled-agent-token", prompt)
+
     def test_projectless_task_does_not_receive_project_memory(self):
         task = create_workflow_task(
             project=None,

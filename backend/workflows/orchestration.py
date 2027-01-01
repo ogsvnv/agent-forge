@@ -113,6 +113,24 @@ def _chat_token_lines(agent: AgentProfile) -> list[str]:
     ]
 
 
+def _capabilities_lines(agent: AgentProfile) -> list[str]:
+    """Point token-enabled employees at the API discovery endpoint."""
+    if not agent.api_access_enabled or not agent.chat_api_token:
+        return []
+    base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
+    return [
+        "",
+        "СПРАВОЧНИК API (discovery):",
+        f"GET {base_url}/api/v1/capabilities/ с заголовком "
+        f"Authorization: Token {agent.chat_api_token} — доступные тебе методы, "
+        "scopes, схемы запросов и ответов. Полное описание API: "
+        f"{base_url}/api/schema/ (OpenAPI), {base_url}/api/docs/ (Swagger UI).",
+        "Перед использованием чата и памяти проекта сверяйся с discovery; "
+        "не выдумывай эндпойнты. Создание задач описано в разделе "
+        "«СОЗДАНИЕ ЗАДАЧ ЧЕРЕЗ API» ниже.",
+    ]
+
+
 def _task_api_lines(agent: AgentProfile, project: Project | None) -> list[str]:
     """Tell token-enabled employees how to create follow-up tasks via the API."""
     if not agent.api_access_enabled or not agent.chat_api_token:
@@ -286,6 +304,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_capabilities_lines(agent))
     lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_api_lines(agent, project))
     if previous_steps:
@@ -417,6 +436,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_capabilities_lines(agent))
     lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_api_lines(agent, project))
 
@@ -918,6 +938,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
             ]
         )
     lines.extend(_chat_token_lines(agent))
+    lines.extend(_capabilities_lines(agent))
     lines.extend(_task_api_lines(agent, project))
     lines.extend(_project_memory_lines(project, f"{task.title} {task.description}"))
     lines.extend(_project_memory_api_lines(agent, project))
