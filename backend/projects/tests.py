@@ -8,8 +8,9 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from projects.models import Project
 from workflows.models import WorkflowRun
+
+from projects.models import Project
 
 
 class ProjectApiTests(TestCase):

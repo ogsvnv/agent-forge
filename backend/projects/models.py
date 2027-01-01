@@ -9,7 +9,7 @@ from django.db import models
 
 
 class Project(models.Model):
-    """A managed project with an optional GitHub repository and reusable context."""
+    """A repository-backed or planned software project managed by the team."""
 
     class Type(models.TextChoices):
         GITHUB = "github", "GitHub"

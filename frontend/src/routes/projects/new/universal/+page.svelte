@@ -136,9 +136,9 @@
       Направление / сфера
       <input bind:value={direction} maxlength="120" placeholder="Исследования, бизнес, образование…" />
     </label>
-    <label class="field-wide">
+    <label>
       Краткое описание
-      <textarea bind:value={description} rows="3" placeholder="Кратко о проекте"></textarea>
+      <input bind:value={description} maxlength="20000" placeholder="Кратко о проекте" />
     </label>
     <label class="field-wide">
       Цель проекта <span>*</span>
