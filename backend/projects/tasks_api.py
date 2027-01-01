@@ -5,7 +5,7 @@ import logging
 from http import HTTPStatus
 from uuid import UUID
 
-from accounts.decorators import api_login_required
+from accounts.decorators import api_chat_authorization_required, api_login_required
 from agents.models import AgentPosition, AgentProfile
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.paginator import EmptyPage, Paginator
@@ -222,7 +222,7 @@ def _list_tasks(request):
     )
 
 
-@api_login_required
+@api_chat_authorization_required
 @require_GET
 def task_options(request):
     """Return assignable employees grouped by position and available projects."""
@@ -269,7 +269,7 @@ def task_options(request):
     )
 
 
-@api_login_required
+@api_chat_authorization_required
 @require_http_methods(["GET", "POST"])
 def task_list(request):  # noqa: PLR0911
     """List project tasks or create a task with a required position and executor."""

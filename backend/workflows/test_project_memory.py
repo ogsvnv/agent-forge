@@ -101,6 +101,23 @@ class ProjectMemoryPromptTests(TestCase):
         self.assertIn("Authorization: Token memory-agent-token", prompt)
         self.assertIn("черновик", prompt.casefold())
 
+    @override_settings(AGENT_CHAT_API_BASE_URL="http://agent-forge.local")
+    def test_prompt_includes_task_creation_api_when_token_is_issued(self):
+        self.agent.chat_api_token = "task-agent-token"
+        self.agent.api_access_enabled = True
+        self.agent.save(update_fields=("chat_api_token", "api_access_enabled"))
+        task = ProjectTask.objects.create(
+            project=self.project,
+            title="Создать задачу ревью",
+            description="Проверить pull request.",
+            position=self.position,
+            executor=self.agent,
+        )
+        prompt = _build_task_prompt(task, "task-api-step", "main")
+        self.assertIn("http://agent-forge.local/api/v1/tasks/", prompt)
+        self.assertIn("Authorization: Token task-agent-token", prompt)
+        self.assertIn("executor_id", prompt)
+
     def test_projectless_task_does_not_receive_project_memory(self):
         task = create_workflow_task(
             project=None,
