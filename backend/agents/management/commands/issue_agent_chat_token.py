@@ -31,5 +31,6 @@ class Command(BaseCommand):
 
         profile.user = user
         profile.chat_api_token = secrets.token_urlsafe(32)
-        profile.save(update_fields=("user", "chat_api_token", "updated_at"))
+        profile.api_access_enabled = True
+        profile.save(update_fields=("user", "chat_api_token", "api_access_enabled", "updated_at"))
         self.stdout.write(profile.chat_api_token)

@@ -1,12 +1,14 @@
 """Authenticated API for the employee directory and personal task lists."""
 
 import json
+import secrets
 import uuid
 from http import HTTPStatus
 from io import BytesIO
 from pathlib import PurePath
 
 from accounts.decorators import api_login_required
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponse, JsonResponse, QueryDict
@@ -30,6 +32,7 @@ PROFILE_FIELDS = (
     "position_id",
     "duties",
     "instructions",
+    "api_access_enabled",
     "avatar_url",
     "remove_avatar",
 )
@@ -75,6 +78,7 @@ def _serialize_agent(agent: AgentProfile, *, include_tasks: bool = False) -> dic
         "position_workflow_key": (agent.position.workflow_key if agent.position_id else None),
         "duties": agent.duties,
         "instructions": agent.instructions,
+        "api_access_enabled": agent.api_access_enabled,
         "avatar_url": avatar_url,
         "is_hired": agent.is_hired,
         "is_on_vacation": agent.is_on_vacation,
@@ -123,6 +127,17 @@ def _parse_bool(value) -> bool | None:
         return value
     if isinstance(value, str) and value.strip().lower() in {"true", "false"}:
         return value.strip().lower() == "true"
+    return None
+
+
+def _api_access_update(payload, updates: dict) -> str | None:
+    """Validate the employee API-access switch."""
+    if "api_access_enabled" not in payload:
+        return None
+    value = _parse_bool(payload["api_access_enabled"])
+    if value is None:
+        return "Поле api_access_enabled должно быть логическим."
+    updates["api_access_enabled"] = value
     return None
 
 
@@ -185,6 +200,7 @@ def _profile_text_updates(payload, updates: dict) -> str | None:
     """Validate name, position, duties and instructions; return an error or None."""
     for updater in (
         lambda: _name_update(payload, updates),
+        lambda: _api_access_update(payload, updates),
         lambda: _position_update(payload, updates),
         lambda: _text_field_update(
             payload, "duties", MAX_DUTIES_LENGTH, "Должностные обязанности", updates
@@ -422,6 +438,17 @@ def _update_profile(agent, payload, uploaded_avatar):
             position = _get_or_create_position(updates.pop("_pending_role"))
             updates["position"] = position
             updates["role"] = position.name
+        if "api_access_enabled" in updates:
+            if updates["api_access_enabled"]:
+                if not agent.user_id:
+                    user = get_user_model()(username=f"agent-{agent.slug}-{uuid.uuid4().hex[:8]}")
+                    user.set_unusable_password()
+                    user.save(force_insert=True)
+                    updates["user"] = user
+                if not agent.chat_api_token:
+                    updates["chat_api_token"] = secrets.token_urlsafe(32)
+            else:
+                updates["chat_api_token"] = ""
         for field, value in updates.items():
             setattr(agent, field, value)
         agent.save(update_fields=(*updates, "updated_at"))

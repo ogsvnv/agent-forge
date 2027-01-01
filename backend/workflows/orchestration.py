@@ -99,12 +99,12 @@ def _latest_branch(step: WorkflowStep, fallback: str) -> str:
 
 def _chat_token_lines(agent: AgentProfile) -> list[str]:
     """Prompt section with the agent's office chat API token, when issued."""
-    if not agent.chat_api_token:
+    if not agent.api_access_enabled or not agent.chat_api_token:
         return []
     base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
     return [
         "",
-        "ЧАТ ОФИСА (эндпойнт и токен для сообщений):",
+        "API ОФИСНОГО ЧАТА (токен для отправки и управления своими сообщениями):",
         f"POST {base_url}/api/v1/chat/messages/ с заголовком "
         f"Authorization: Token {agent.chat_api_token} и JSON-телом "
         '{"text": "текст сообщения"}.',

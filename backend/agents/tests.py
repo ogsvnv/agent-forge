@@ -265,6 +265,56 @@ class AgentDirectoryApiTests(TestCase):
         self.assertFalse(self.agent.is_on_vacation)
         self.assertFalse(response.json()["agent"]["is_on_vacation"])
 
+    def test_api_access_is_disabled_by_default(self):
+        response = self.client.get(reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.assertFalse(response.json()["agent"]["api_access_enabled"])
+
+    def test_enabling_api_access_issues_private_token_and_service_user(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"api_access_enabled": True},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertTrue(self.agent.api_access_enabled)
+        self.assertTrue(self.agent.chat_api_token)
+        self.assertEqual(len(self.agent.chat_api_token), 43)
+        self.assertIsNotNone(self.agent.user_id)
+        self.assertFalse(self.agent.user.has_usable_password())
+        self.assertTrue(response.json()["agent"]["api_access_enabled"])
+        self.assertNotIn("chat_api_token", response.json()["agent"])
+
+    def test_disabling_api_access_revokes_existing_token(self):
+        self.agent.api_access_enabled = True
+        self.agent.chat_api_token = "previous-token"
+        self.agent.save(update_fields=("api_access_enabled", "chat_api_token"))
+
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"api_access_enabled": False},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.api_access_enabled)
+        self.assertEqual(self.agent.chat_api_token, "")
+
+    def test_api_access_rejects_non_boolean_value(self):
+        response = self.client.patch(
+            reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),
+            data={"api_access_enabled": "yes"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.agent.refresh_from_db()
+        self.assertFalse(self.agent.api_access_enabled)
+
     def test_vacation_api_rejects_non_boolean_value(self):
         response = self.client.patch(
             reverse("agent-detail", kwargs={"agent_slug": self.agent.slug}),

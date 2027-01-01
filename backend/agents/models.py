@@ -47,8 +47,8 @@ class AgentProfile(models.Model):
         on_delete=models.SET_NULL,
         related_name="agent_profile",
     )
-    # Plaintext bearer token for the office chat API; issued by the
-    # issue_agent_chat_token command and passed to the agent in its prompt.
+    api_access_enabled = models.BooleanField(default=False)
+    # Plaintext bearer token for the office chat API; passed to the agent in its prompt.
     chat_api_token = models.CharField(max_length=64, blank=True, default="")
     avatar = models.FileField(upload_to="employee-avatars/", blank=True)
     avatar_url = models.URLField(max_length=500, blank=True)

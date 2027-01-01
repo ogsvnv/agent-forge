@@ -142,6 +142,7 @@ class ChatMessageApiTests(TestCase):
             role="Разработчик",
             user=agent_user,
             chat_api_token="agent-token-123",
+            api_access_enabled=True,
         )
         self.client.logout()
 
@@ -154,6 +155,29 @@ class ChatMessageApiTests(TestCase):
 
         self.assertEqual(response.status_code, HTTPStatus.CREATED)
         self.assertEqual(response.json()["message"]["author"], "employee")
+
+    def test_create_with_disabled_agent_token_is_unauthorized(self):
+        agent_user = get_user_model().objects.create_user(username="disabled-employee")
+        AgentProfile.objects.create(
+            slug="disabled-employee",
+            name="Михаил",
+            initials="М",
+            role="Разработчик",
+            user=agent_user,
+            chat_api_token="disabled-token",
+            api_access_enabled=False,
+        )
+        self.client.logout()
+
+        response = self.client.post(
+            self.create_url,
+            data=json.dumps({"text": "Не должно отправиться"}),
+            content_type="application/json",
+            headers={"Authorization": "Token disabled-token"},
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+        self.assertEqual(ChatMessage.objects.count(), 0)
 
     def test_create_with_unknown_token_is_unauthorized(self):
         self.client.logout()
