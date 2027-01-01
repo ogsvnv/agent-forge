@@ -16,6 +16,7 @@ from projects.models import Project
 MAX_SSH_PRIVATE_KEY_LENGTH = 8192
 MAX_GITHUB_TOKEN_LENGTH = 255
 MAX_TEAM_MEMBERS = 100
+MAX_PROJECT_TEXT_LENGTH = 20000
 
 
 def _resolve_team_members(raw: object, *, default_all: bool = False):
@@ -47,7 +48,17 @@ def _serialize_project(project: Project) -> dict:
     return {
         "id": str(project.pk),
         "name": project.name,
+        "project_type": project.project_type,
+        "project_type_label": project.get_project_type_display(),
         "description": project.description,
+        "direction": project.direction,
+        "goal": project.goal,
+        "expected_result": project.expected_result,
+        "success_criteria": project.success_criteria,
+        "initial_context": project.initial_context,
+        "constraints": project.constraints,
+        "reference_materials": project.reference_materials,
+        "instructions": project.instructions,
         "repository_url": project.repository_url,
         "default_branch": project.default_branch,
         "team_members": [
@@ -87,11 +98,22 @@ def _validate_common_fields(fields: dict):
             normalize_github_repository_url(fields["repository_url"])
         except ValueError as error:
             return str(error)
+    if "project_type" in fields and fields["project_type"] not in Project.Type.values:
+        return "Недопустимый тип проекта."
     for field, max_length in (
         ("name", 160),
+        ("direction", 120),
         ("repository_url", 500),
         ("default_branch", 255),
         ("github_token", MAX_GITHUB_TOKEN_LENGTH),
+        ("description", MAX_PROJECT_TEXT_LENGTH),
+        ("goal", MAX_PROJECT_TEXT_LENGTH),
+        ("expected_result", MAX_PROJECT_TEXT_LENGTH),
+        ("success_criteria", MAX_PROJECT_TEXT_LENGTH),
+        ("initial_context", MAX_PROJECT_TEXT_LENGTH),
+        ("constraints", MAX_PROJECT_TEXT_LENGTH),
+        ("reference_materials", MAX_PROJECT_TEXT_LENGTH),
+        ("instructions", MAX_PROJECT_TEXT_LENGTH),
     ):
         if field in fields and len(fields[field]) > max_length:
             return f"Поле {field} не должно превышать {max_length} символов."
@@ -140,8 +162,17 @@ def project_list(request):  # noqa: PLR0911
 
         fields = {}
         for field, default in (
+            ("project_type", Project.Type.GITHUB),
             ("name", ""),
             ("description", ""),
+            ("direction", ""),
+            ("goal", ""),
+            ("expected_result", ""),
+            ("success_criteria", ""),
+            ("initial_context", ""),
+            ("constraints", ""),
+            ("reference_materials", ""),
+            ("instructions", ""),
             ("repository_url", ""),
             ("default_branch", "main"),
         ):
@@ -158,6 +189,17 @@ def project_list(request):  # noqa: PLR0911
         error = _validate_common_fields(fields)
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        if fields["project_type"] == Project.Type.UNIVERSAL:
+            if not fields["goal"]:
+                return JsonResponse(
+                    {"detail": "Укажите цель универсального проекта."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            if not fields["expected_result"]:
+                return JsonResponse(
+                    {"detail": "Укажите ожидаемый результат универсального проекта."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
 
         team_members, error = _resolve_team_members(
             payload.get("team_member_ids"),
@@ -169,7 +211,16 @@ def project_list(request):  # noqa: PLR0911
         with transaction.atomic():
             project = Project.objects.create(
                 name=fields["name"],
+                project_type=fields["project_type"],
                 description=fields["description"],
+                direction=fields["direction"],
+                goal=fields["goal"],
+                expected_result=fields["expected_result"],
+                success_criteria=fields["success_criteria"],
+                initial_context=fields["initial_context"],
+                constraints=fields["constraints"],
+                reference_materials=fields["reference_materials"],
+                instructions=fields["instructions"],
                 repository_url=fields["repository_url"],
                 default_branch=fields["default_branch"] or "main",
                 github_ssh_private_key=fields["github_ssh_private_key"],
@@ -204,7 +255,21 @@ def project_detail(request, project_id):  # noqa: PLR0911
         )
 
     fields = {}
-    for field in ("name", "description", "repository_url", "default_branch", "status"):
+    for field in (
+        "name",
+        "description",
+        "direction",
+        "goal",
+        "expected_result",
+        "success_criteria",
+        "initial_context",
+        "constraints",
+        "reference_materials",
+        "instructions",
+        "repository_url",
+        "default_branch",
+        "status",
+    ):
         if field not in payload:
             continue
         value = _string_field(payload, field)
