@@ -180,7 +180,7 @@ def _project_memory_lines(project: Project | None, query_text: str) -> list[str]
 
 def _project_memory_api_lines(agent: AgentProfile, project: Project | None) -> list[str]:
     """Tell token-enabled employees how to submit new project knowledge as a draft."""
-    if project is None or not agent.chat_api_token:
+    if project is None or not agent.api_access_enabled or not agent.chat_api_token:
         return []
     base_url = settings.AGENT_CHAT_API_BASE_URL.rstrip("/")
     endpoint = f"{base_url}/api/v1/projects/{project.pk}/memory/"
