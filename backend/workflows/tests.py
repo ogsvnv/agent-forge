@@ -845,7 +845,19 @@ class WorkflowTaskDispatchTests(TestCase):
         task.refresh_from_db()
 
         self.assertIn("ДОСТУП К GITHUB", task.prompt)
-        self.assertIn("GIT_SSH_COMMAND", task.prompt)
+        self.assertIn('GH_CONFIG_DIR="$DSH_HOME/.gh-config"', task.prompt)
+        self.assertNotIn("ghp_test_token", task.prompt)
+
+    def test_task_prompt_describes_github_access_without_repository_url(self):
+        self.project.github_token = "ghp_test_token"
+        self.project.save(update_fields=("github_token",))
+
+        task = create_workflow_task(project=self.project, agent=self.agent, title="Use GitHub")
+        self._dispatch()
+        task.refresh_from_db()
+
+        self.assertIn("ДОСТУП К GITHUB", task.prompt)
+        self.assertIn('GH_CONFIG_DIR="$DSH_HOME/.gh-config"', task.prompt)
         self.assertNotIn("ghp_test_token", task.prompt)
 
     def test_task_prompt_omits_github_access_without_credentials(self):

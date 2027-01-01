@@ -365,17 +365,76 @@ def _ensure_github_known_hosts() -> Path | None:
         return None
 
 
+def _prepare_dsh_home_credentials(dsh_home: Path, *, token: str, private_key: str) -> list[Path]:
+    """Write credentials under ``$DSH_HOME`` and return dirs to clean up."""
+    if not token and not private_key:
+        return []
+    _write_dsh_home_credentials(dsh_home, token=token, private_key=private_key)
+    return [dsh_home / ".gh-config", dsh_home / ".ssh"]
+
+
+def _write_dsh_home_credentials(dsh_home: Path, *, token: str, private_key: str) -> None:
+    """Write GitHub credentials as 0600 files under ``$DSH_HOME`` for the agent.
+
+    DSH sanitizes the environment passed to the agent shell, so the exported
+    ``GH_TOKEN``/``GIT_SSH_COMMAND`` variables are invisible there. The files
+    below let the agent authenticate ``gh`` via ``GH_CONFIG_DIR`` and git via
+    an explicit ``ssh -i`` command. Callers remove them when the execution
+    ends; they are never written into the workspace.
+    """
+    if token:
+        config_dir = dsh_home / ".gh-config"
+        config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        hosts_file = config_dir / "hosts.yml"
+        hosts_file.write_text(
+            "github.com:\n"
+            "    user: agent-forge\n"
+            f"    oauth_token: {token}\n"
+            "    git_protocol: https\n",
+            encoding="utf-8",
+        )
+        os.chmod(hosts_file, 0o600)
+    if private_key:
+        ssh_dir = dsh_home / ".ssh"
+        ssh_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key_file = ssh_dir / "id"
+        key_file.write_text(private_key + "\n", encoding="utf-8")
+        os.chmod(key_file, 0o600)
+
+
+def _fetch_github_credentials(project_id: str) -> tuple[str, str]:
+    """Return ``(private_key, token)`` for a project; empty on any failure."""
+    try:
+        credentials = WorkerApiClient().github_credentials(project_id)
+    except Exception:  # noqa: BLE001 - credentials are best-effort
+        logger.exception("Unable to fetch GitHub credentials for project %s", project_id)
+        return "", ""
+    return (
+        credentials.get("github_ssh_private_key", "").strip(),
+        credentials.get("github_token", "").strip(),
+    )
+
+
 @contextlib.contextmanager
-def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
+def _github_credentials(
+    project_id: str | None, execution_uuid: uuid.UUID, dsh_home: Path | None = None
+):
     """Scope a project's GitHub credentials to one DSH execution.
 
     The SSH private key is written to an ephemeral 0600 file referenced by
     GIT_SSH_COMMAND and GITHUB_TOKEN/GH_TOKEN are exported. Previous
     environment values are restored and the key material is removed when the
     execution ends, so credentials never leak between projects.
+
+    The DSH shell runs with a sanitized environment allowlist, so exported
+    variables never reach the agent. When ``dsh_home`` is given, the same
+    material is therefore also written as 0600 files under ``$DSH_HOME``
+    (``.gh-config/hosts.yml`` for ``gh`` and ``.ssh/id`` for git over SSH)
+    and removed afterwards; the prompt tells the agent how to use them.
     """
     saved: dict[str, str | None] = {}
     key_dir: Path | None = None
+    dsh_credential_dirs: list[Path] = []
 
     def _set_env(name: str, value: str) -> None:
         if name not in saved:
@@ -384,13 +443,7 @@ def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
 
     try:
         if project_id:
-            try:
-                credentials = WorkerApiClient().github_credentials(project_id)
-            except Exception:  # noqa: BLE001 - credentials are best-effort
-                logger.exception("Unable to fetch GitHub credentials for project %s", project_id)
-                credentials = {}
-            private_key = credentials.get("github_ssh_private_key", "").strip()
-            token = credentials.get("github_token", "").strip()
+            private_key, token = _fetch_github_credentials(project_id)
             if private_key:
                 key_dir = Path(tempfile.mkdtemp(prefix=f"af-github-{execution_uuid}-"))
                 key_file = key_dir / "id"
@@ -411,6 +464,10 @@ def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
             if token:
                 _set_env("GITHUB_TOKEN", token)
                 _set_env("GH_TOKEN", token)
+            if dsh_home is not None:
+                dsh_credential_dirs = _prepare_dsh_home_credentials(
+                    dsh_home, token=token, private_key=private_key
+                )
         yield
     finally:
         for name, value in saved.items():
@@ -420,6 +477,8 @@ def _github_credentials(project_id: str | None, execution_uuid: uuid.UUID):
                 os.environ[name] = value
         if key_dir is not None:
             shutil.rmtree(key_dir, ignore_errors=True)
+        for credential_dir in dsh_credential_dirs:
+            shutil.rmtree(credential_dir, ignore_errors=True)
 
 
 def _run_dsh(  # noqa: PLR0913
@@ -590,7 +649,7 @@ def _execute_workflow_execution(  # noqa: PLR0912, PLR0913, PLR0915
                             "Failed to persist DSH prompt for %s", execution_uuid, exc_info=True
                         )
 
-                with _github_credentials(project_id, execution_uuid):
+                with _github_credentials(project_id, execution_uuid, dsh_home=dsh_home):
                     final_response = _run_dsh(
                         dsh_home=dsh_home,
                         workspace=workspace,

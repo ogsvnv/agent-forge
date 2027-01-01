@@ -139,6 +139,34 @@ def test_github_credentials_scopes_key_file_and_token_to_execution(monkeypatch):
     assert not key_dir.exists()
 
 
+def test_github_credentials_writes_dsh_home_files_and_removes_them(tmp_path, monkeypatch):
+    execution_uuid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    monkeypatch.setenv("DSH_WORKER_API_URL", "http://backend:8000/api/internal/v1/worker/")
+    monkeypatch.setenv("DSH_WORKER_API_TOKEN", "test-token")
+    monkeypatch.setattr(
+        "dsh_worker.tasks.WorkerApiClient.github_credentials",
+        lambda self, project_id: {
+            "github_ssh_private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nkey",
+            "github_token": "project-token",
+        },
+    )
+    monkeypatch.setattr(
+        "dsh_worker.tasks._ensure_github_known_hosts", lambda: Path("/tmp/ssh/known_hosts")
+    )
+    dsh_home = tmp_path / "dsh-home"
+
+    with tasks._github_credentials("project-1", execution_uuid, dsh_home=dsh_home):
+        hosts_file = dsh_home / ".gh-config" / "hosts.yml"
+        key_file = dsh_home / ".ssh" / "id"
+        assert "oauth_token: project-token" in hosts_file.read_text(encoding="utf-8")
+        assert oct(hosts_file.stat().st_mode & 0o777) == "0o600"
+        assert key_file.read_text(encoding="utf-8").strip().endswith("key")
+        assert oct(key_file.stat().st_mode & 0o777) == "0o600"
+
+    assert not (dsh_home / ".gh-config").exists()
+    assert not (dsh_home / ".ssh").exists()
+
+
 def test_github_credentials_without_project_id_leaves_environment(monkeypatch):
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.setattr(

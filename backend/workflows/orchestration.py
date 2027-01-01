@@ -195,20 +195,35 @@ def _project_memory_api_lines(agent: AgentProfile, project: Project | None) -> l
     ]
 
 
-def _github_access_lines() -> list[str]:
-    """How the agent reaches GitHub: the project's credentials are preconfigured."""
-    return [
-        "",
-        "ДОСТУП К GITHUB (учётные данные проекта уже настроены в окружении):",
-        "- SSH-ключ проекта доступен через GIT_SSH_COMMAND: клонируй и пушь по "
-        "адресу git@github.com:<owner>/<repo>.git. Не ищи файлы ключей и не "
-        "выводи их содержимое.",
-        "- CLI gh установлен, GITHUB_TOKEN задан: создавай PR командой "
-        "`gh pr create`, проверяй статус `gh pr view`.",
-        "- Не раскрывай токены и ключи в чате, коммитах и отчётах.",
-    ]
+def _github_access_lines(project) -> list[str]:
+    """How the agent reaches GitHub: the project's credentials are preconfigured.
 
-
+    DSH sanitizes the shell environment, so the worker writes credentials as
+    0600 files under ``$DSH_HOME`` instead of relying on exported variables.
+    The agent must export the corresponding settings itself, in the same
+    shell invocation as the ``gh``/``git`` commands.
+    """
+    lines = ["", "ДОСТУП К GITHUB (учётные данные проекта уже подготовлены воркером):"]
+    if project.github_token.strip():
+        lines.append(
+            "- Перед командами gh выполни в том же shell-вызове: "
+            'export GH_CONFIG_DIR="$DSH_HOME/.gh-config" '
+            "(конфиг gh с токеном проекта, права 0600). "
+            "Создавай PR командой `gh pr create`, проверяй статус `gh pr view`."
+        )
+    if project.github_ssh_private_key.strip():
+        lines.append(
+            "- Перед git-командами по SSH выполни в том же shell-вызове: "
+            'export GIT_SSH_COMMAND="ssh -i $DSH_HOME/.ssh/id '
+            '-o StrictHostKeyChecking=accept-new" '
+            "(приватный ключ проекта, права 0600). Клонируй и пушь по адресу "
+            "git@github.com:<owner>/<repo>.git."
+        )
+    lines.append(
+        "- Не выводи содержимое файлов с токеном и ключом, не раскрывай их "
+        "в чате, коммитах и отчётах."
+    )
+    return lines
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -234,8 +249,8 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
         f"Цель этапа: {spec.objective}",
     ]
     lines.extend(_project_memory_lines(project, f"{spec.title} {spec.objective}"))
-    if project.repository_url and project.has_github_credentials:
-        lines.extend(_github_access_lines())
+    if project.has_github_credentials:
+        lines.extend(_github_access_lines(project))
     if agent.instructions.strip():
         lines.extend(
             [
@@ -356,9 +371,11 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
                 ]
             )
             if project.has_github_credentials:
-                lines.extend(_github_access_lines())
+                lines.extend(_github_access_lines(project))
         else:
             lines.append("GitHub repository: не указан.")
+            if project.has_github_credentials:
+                lines.extend(_github_access_lines(project))
     else:
         lines.extend(["", "Проект: не привязан."])
 
@@ -856,9 +873,11 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
                 ]
             )
             if project.has_github_credentials:
-                lines.extend(_github_access_lines())
+                lines.extend(_github_access_lines(project))
         else:
             lines.append("GitHub repository: не указан.")
+            if project.has_github_credentials:
+                lines.extend(_github_access_lines(project))
     else:
         lines.extend(["", "Проект: не привязан."])
 
