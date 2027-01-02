@@ -288,6 +288,19 @@ def _project_context_lines(project) -> list[str]:
     return lines
 
 
+def _activity_explanation_lines() -> list[str]:
+    """Request user-facing explanations in every DSH task prompt."""
+    return [
+        "",
+        "ПРОЗРАЧНОСТЬ РАБОТЫ:",
+        "По ходу выполнения кратко сообщай пользователю о важных действиях и решениях: "
+        "что обнаружено, какой подход выбран и почему, какие альтернативы отклонены "
+        "и по какой причине, что проверено и что осталось. "
+        "Пиши только подтверждённые факты и краткие обоснования, без секретов. "
+        "Не раскрывай скрытые внутренние рассуждения; достаточно объяснения решения.",
+    ]
+
+
 def _build_prompt(  # noqa: PLR0913, PLR0917
     run: WorkflowRun,
     spec,
@@ -407,6 +420,7 @@ def _build_prompt(  # noqa: PLR0913, PLR0917
             "Если значение неизвестно, используй null. Не включай секреты.",
         ]
     )
+    lines.extend(_activity_explanation_lines())
     return "\n".join(lines)
 
 
@@ -521,6 +535,7 @@ def _build_task_prompt(task: ProjectTask, step_id: str, base_branch: str) -> str
             "Если значение неизвестно, используй null. Не включай секреты.",
         ]
     )
+    lines.extend(_activity_explanation_lines())
     return "\n".join(lines)
 
 
@@ -1045,6 +1060,7 @@ def _build_workflow_task_prompt(task: WorkflowTask) -> str:
             "Если значение неизвестно, используй null. Не включай секреты.",
         ]
     )
+    lines.extend(_activity_explanation_lines())
     return "\n".join(lines)
 
 

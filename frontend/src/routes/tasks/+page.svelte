@@ -187,7 +187,7 @@
       "dsh.started": "Сессия запущена",
       "dsh.tool_call": "Вызов инструмента",
       "dsh.tool_result": "Результат инструмента",
-      "dsh.assistant": "Сообщение DSH",
+      "dsh.assistant": "Объяснение агента",
       "dsh.activity": "Ход выполнения",
       "dsh.completed": "Сессия завершена",
       "dsh.failed": "Ошибка DSH"

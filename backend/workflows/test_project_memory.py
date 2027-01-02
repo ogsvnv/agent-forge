@@ -93,6 +93,8 @@ class ProjectMemoryPromptTests(TestCase):
         pipeline_prompt = _build_prompt(run, spec, [], "main", "universal-pipeline", self.agent)
 
         for prompt in (workflow_task_prompt, task_prompt, pipeline_prompt):
+            self.assertIn("ПРОЗРАЧНОСТЬ РАБОТЫ", prompt)
+            self.assertIn("какой подход выбран и почему", prompt)
             self.assertIn("Сравнить три рыночных сценария.", prompt)
             self.assertIn("Обоснованная рекомендация.", prompt)
             self.assertIn("Не использовать неподтверждённые данные.", prompt)
