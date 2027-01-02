@@ -12,7 +12,7 @@ from projects.models import Project
 
 from workflows.client import enqueue_dsh_execution
 from workflows.events import record_workflow_event
-from workflows.models import WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
+from workflows.models import ChatMessage, WorkflowEvent, WorkflowRun, WorkflowStep, WorkflowTask
 from workflows.orchestration import (
     _build_workflow_task_prompt,
     _dispatch_step,
@@ -82,6 +82,23 @@ class OfficeApiTests(TestCase):
         self.assertEqual(developer["status"], "В работе")
         self.assertEqual(developer["task"], "DSH приступил к реализации.")
         self.assertEqual(payload["counts"]["working"], 1)
+
+    def test_office_includes_agent_chat_messages_in_feed(self):
+        agent = self._hire_employee("office-chatter", "developer")
+        agent_user = get_user_model().objects.create_user(
+            username="office-chatter", email="chatter@example.com", password="test-pass-123"
+        )
+        agent.user = agent_user
+        agent.save(update_fields=("user",))
+        ChatMessage.objects.create(author=agent_user, text="Я начал работу над задачей.")
+
+        payload = self.client.get(reverse("office-summary")).json()
+        chat_events = [
+            event for event in payload["events"] if event["event_type"] == "chat.message"
+        ]
+        self.assertEqual(len(chat_events), 1)
+        self.assertEqual(chat_events[0]["agent"], "Сотрудник office-chatter")
+        self.assertEqual(chat_events[0]["message"], "Я начал работу над задачей.")
 
     def test_office_shows_vacation_status_for_idle_employee(self):
         agent = self._hire_employee("office-vacation", "developer")

@@ -9,7 +9,7 @@ from django.views.decorators.http import require_GET
 from projects.models import Project
 
 from workflows.events import ACTIVE_STEP_STATUSES, EVENT_MESSAGES
-from workflows.models import WorkflowEvent, WorkflowStep, WorkflowTask
+from workflows.models import ChatMessage, WorkflowEvent, WorkflowStep, WorkflowTask
 
 
 def _assignment_display(status: str, message: str, title: str) -> tuple[str, str, str]:
@@ -172,6 +172,35 @@ def office_summary(request):
                 "created_at": event.created_at.isoformat(),
             }
         )
+
+    # Agent-authored chat messages (POST /api/v1/chat/messages/) belong in
+    # the same feed as workflow events; merge and order newest first.
+    agent_profiles = {
+        profile.user_id: profile
+        for profile in AgentProfile.objects.filter(
+            is_hired=True, is_active=True, user__isnull=False
+        ).only("user_id", "name", "role")
+    }
+    for chat_message in ChatMessage.objects.select_related("author").order_by("-created_at")[:50]:
+        profile = agent_profiles.get(chat_message.author_id)
+        if profile is None:
+            continue
+        events.append(
+            {
+                "id": f"chat-{chat_message.pk}",
+                "agent": profile.name,
+                "role": profile.role,
+                "message": chat_message.text,
+                "run_title": project.name if project is not None else "Чат команды",
+                "step_title": "Сообщение в чат",
+                "event_type": "chat.message",
+                "source": "chat",
+                "source_label": "Чат",
+                "created_at": chat_message.created_at.isoformat(),
+            }
+        )
+    events.sort(key=lambda item: item["created_at"], reverse=True)
+    events = events[:50]
 
     return JsonResponse(
         {
