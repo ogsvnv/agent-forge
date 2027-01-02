@@ -73,14 +73,6 @@
     return value ? decodeURIComponent(value) : "";
   }
 
-  function formatDate(value: string): string {
-    return new Date(value).toLocaleDateString("ru-RU", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric"
-    });
-  }
-
   function formatDateTime(value: string): string {
     return new Date(value).toLocaleString("ru-RU", {
       day: "2-digit",
@@ -508,7 +500,7 @@
                     <option value="blocked">Заблокирована</option>
                   </select>
                 </td>
-                <td class="date-cell">{formatDate(task.created_at)}</td>
+                <td class="date-cell">{formatDateTime(task.created_at)}</td>
                 <td
                   class="duration-cell"
                   title="От получения задания DSH до его ответа"
