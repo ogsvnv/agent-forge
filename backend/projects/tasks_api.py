@@ -59,8 +59,35 @@ def _get_workflow_step(task: ProjectTask):
         return None
 
 
-def _serialize_task(task: ProjectTask) -> dict:
+def _serialize_task(task: ProjectTask, *, include_events: bool = False) -> dict:
     workflow_step = _get_workflow_step(task)
+    workflow_step_data = None
+    if workflow_step:
+        workflow_step_data = {
+            "id": str(workflow_step.pk),
+            "status": workflow_step.status,
+            "last_message": workflow_step.last_message,
+            "result": workflow_step.result,
+            "started_at": (
+                workflow_step.started_at.isoformat() if workflow_step.started_at else None
+            ),
+            "finished_at": (
+                workflow_step.finished_at.isoformat() if workflow_step.finished_at else None
+            ),
+        }
+        if include_events:
+            workflow_events = workflow_step.events.order_by("-created_at")[:100]
+            workflow_step_data["events"] = [
+                {
+                    "id": str(event.pk),
+                    "source": event.source,
+                    "event_type": event.event_type,
+                    "message": event.message,
+                    "created_at": event.created_at.isoformat(),
+                }
+                for event in workflow_events
+            ]
+
     return {
         "id": task.pk,
         "title": task.title,
@@ -76,22 +103,7 @@ def _serialize_task(task: ProjectTask) -> dict:
         },
         "status": task.status,
         "status_label": task.get_status_display(),
-        "workflow_step": (
-            {
-                "id": str(workflow_step.pk),
-                "status": workflow_step.status,
-                "last_message": workflow_step.last_message,
-                "result": workflow_step.result,
-                "started_at": (
-                    workflow_step.started_at.isoformat() if workflow_step.started_at else None
-                ),
-                "finished_at": (
-                    workflow_step.finished_at.isoformat() if workflow_step.finished_at else None
-                ),
-            }
-            if workflow_step
-            else None
-        ),
+        "workflow_step": workflow_step_data,
         "created_at": task.created_at.isoformat(),
         "updated_at": task.updated_at.isoformat(),
     }
@@ -357,7 +369,7 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
     )
     workflow_step = _get_workflow_step(task)
     if request.method == "GET":
-        return JsonResponse({"task": _serialize_task(task)})
+        return JsonResponse({"task": _serialize_task(task, include_events=True)})
 
     if request.method == "DELETE":
         if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:

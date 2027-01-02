@@ -68,7 +68,7 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
         def __exit__(self, *args):
             return False
 
-        def run(self, prompt, session_id):
+        def run(self, prompt, session_id, on_notification=None):
             assert prompt == "Create the project repository."
             return SimpleNamespace(finish_reason="completed", final_response="done")
 
@@ -102,6 +102,52 @@ def test_dsh_uses_workspace_and_inherits_github_credentials(tmp_path, monkeypatc
         "ssh_auth_sock": "/tmp/ssh-agent.sock",
     }
     assert tasks.os.environ["DSH_PERMISSION_MODE"] == "danger-full-access"
+
+
+def test_dsh_forwards_sdk_notifications_to_the_observer(tmp_path, monkeypatch):
+    observed_notifications = []
+    notification = SimpleNamespace(
+        method="session.event",
+        payload={
+            "sessionId": "workflow-step-1",
+            "event": {"type": "turn/start", "seq": 1, "data": {"turn": 1}},
+        },
+    )
+
+    class FakeHarness:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def run(self, prompt, session_id, on_notification=None):
+            assert prompt == "Inspect the project."
+            assert session_id == "workflow-step-1"
+            on_notification(notification)
+            return SimpleNamespace(finish_reason="completed", final_response="done")
+
+    monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
+
+    result = tasks._run_dsh(
+        dsh_home=tmp_path / "dsh-home",
+        workspace=tmp_path / "workspace",
+        session_id="workflow-step-1",
+        prompt="Inspect the project.",
+        resume=False,
+        model=None,
+        provider=None,
+        base_url=None,
+        max_tokens=None,
+        reasoning_effort=None,
+        notification_handler=observed_notifications.append,
+    )
+
+    assert result == "done"
+    assert observed_notifications == [notification]
 
 
 def test_github_credentials_scopes_key_file_and_token_to_execution(monkeypatch):
@@ -203,7 +249,7 @@ def test_openai_completions_uses_pi_ai_provider(tmp_path, monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def run(self, prompt, session_id):
+        def run(self, prompt, session_id, on_notification=None):
             return SimpleNamespace(finish_reason="completed", final_response="done")
 
     def fake_subprocess_run(command, **kwargs):
@@ -325,7 +371,7 @@ def test_dsh_incomplete_response_is_not_reported_as_success(tmp_path, monkeypatc
         def __exit__(self, *args):
             return False
 
-        def run(self, prompt, session_id):
+        def run(self, prompt, session_id, on_notification=None):
             return SimpleNamespace(finish_reason="max-tokens", final_response="partial")
 
     monkeypatch.setattr("dsh_worker.tasks.DeepSeekHarness", FakeHarness)
@@ -526,7 +572,7 @@ def test_simulated_dsh_api_access_check_answers_ok(tmp_path, monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def run(self, prompt, session_id):
+        def run(self, prompt, session_id, on_notification=None):
             received["prompt"] = prompt
             received["session_id"] = session_id
             return SimpleNamespace(finish_reason="completed", final_response="OK")

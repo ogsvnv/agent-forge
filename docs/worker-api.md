@@ -28,7 +28,7 @@ API предназначен только для контейнера `dsh-worke
 }
 ```
 
-Поддерживаемые типы: `dsh.started`, `dsh.progress`, `dsh.message`, `review.started`, `approval.required`, `step.waiting`, `dsh.completed`, `dsh.failed`. Результат передаётся в `payload.result`, идентификатор DSH-сессии — в `payload.session_id`.
+Поддерживаемые типы: `dsh.started`, `dsh.progress`, `dsh.message`, `dsh.tool_call`, `dsh.tool_result`, `dsh.assistant`, `dsh.activity`, `review.started`, `approval.required`, `step.waiting`, `dsh.completed`, `dsh.failed`. Результат передаётся в `payload.result`, идентификатор DSH-сессии — в `payload.session_id`.
 
 Успешный ответ:
 
@@ -39,6 +39,8 @@ API предназначен только для контейнера `dsh-worke
   "step_status": "running"
 }
 ```
+
+События dsh.tool_call, dsh.tool_result, dsh.assistant и dsh.activity передают безопасные уведомления SDK. Для dsh.assistant сохраняется текстовое сообщение, предназначенное пользователю; внутренние блоки reasoning/thinking игнорируются. Аргументы инструментов маскируются; содержимое файлов, промпты и вывод команд в журнал не попадают.
 
 Повторная отправка с тем же `event_id` идемпотентна. Событие `dsh.started` назначает владельца этапа. Каждый шаг получает собственный каталог `/workspaces/sessions/<step_id>` и отдельную файловую блокировку для защиты от повторной доставки того же шага. Две сессии одного проекта не используют общие файлы и могут выполняться параллельно. События прежнего Worker после смены владельца отклоняются с `409`.
 
