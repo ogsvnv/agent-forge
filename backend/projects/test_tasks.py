@@ -629,6 +629,30 @@ class ProjectTaskApiTests(TestCase):
         self.assertEqual(payload["executor"]["id"], self.executor.slug)
         self.assertEqual(payload["status"], task.status)
 
+    def test_task_detail_includes_recent_workflow_events(self):
+        response = self._create_task()
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        task = ProjectTask.objects.get()
+        step = task.workflow_step
+
+        record_workflow_event(
+            step_id=step.pk,
+            source=WorkflowEvent.Source.DSH,
+            event_type="dsh.tool_call",
+            message='Инструмент: bash({"command":"git status"})',
+            payload={"tool_name": "bash"},
+            external_id="task-detail-tool-call",
+        )
+
+        response = self.client.get(reverse("project-task-detail", kwargs={"task_id": task.pk}))
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        events = response.json()["task"]["workflow_step"]["events"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_type"], "dsh.tool_call")
+        self.assertEqual(events[0]["message"], 'Инструмент: bash({"command":"git status"})')
+        self.assertEqual(events[0]["id"], str(step.events.get().pk))
+
     def test_task_detail_returns_404_for_unknown_id(self):
         response = self.client.get(reverse("project-task-detail", kwargs={"task_id": 999999}))
 

@@ -2,6 +2,8 @@
 
 import contextlib
 import fcntl
+import hashlib
+import itertools
 import json
 import logging
 import os
@@ -24,6 +26,7 @@ from deepseek_harness import DeepSeekHarness
 from dsh_worker.api import WorkerApiClient, WorkerApiError
 from dsh_worker.celery import app
 from dsh_worker.events import report_event, report_heartbeat, report_prompt
+from dsh_worker.observability import format_sdk_notification
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_INTERVAL_SECONDS = int(os.getenv("DSH_WORKER_HEARTBEAT_INTERVAL_SECONDS", "20"))
@@ -494,6 +497,7 @@ def _run_dsh(  # noqa: PLR0913
     max_tokens: int | None,
     reasoning_effort: str | None,
     prompt_logger: Callable[[str, str], None] | None = None,
+    notification_handler: Callable[[Any], None] | None = None,
 ) -> str:
     harness_options = _build_dsh_harness_options(
         dsh_home=dsh_home,
@@ -520,15 +524,26 @@ def _run_dsh(  # noqa: PLR0913
                 )
                 if prompt_logger is not None:
                     prompt_logger(prompt, "task")
-                result = harness.run(prompt, session_id=session_id)
+                run_options = {"session_id": session_id}
+                if notification_handler is not None:
+                    run_options["on_notification"] = notification_handler
+                result = harness.run(prompt, **run_options)
             else:
                 if prompt_logger is not None:
                     prompt_logger(DSH_RESUME_PROMPT, "resume")
-                result = session.run(DSH_RESUME_PROMPT)
+                run_options = (
+                    {"on_notification": notification_handler}
+                    if notification_handler is not None
+                    else {}
+                )
+                result = session.run(DSH_RESUME_PROMPT, **run_options)
         else:
             if prompt_logger is not None:
                 prompt_logger(prompt, "task")
-            result = harness.run(prompt, session_id=session_id)
+            run_options = {"session_id": session_id}
+            if notification_handler is not None:
+                run_options["on_notification"] = notification_handler
+            result = harness.run(prompt, **run_options)
 
     if result.finish_reason != "completed":
         reason = result.finish_reason or "missing finish reason"
@@ -649,6 +664,54 @@ def _execute_workflow_execution(  # noqa: PLR0912, PLR0913, PLR0915
                             "Failed to persist DSH prompt for %s", execution_uuid, exc_info=True
                         )
 
+                sdk_tool_names: dict[str, str] = {}
+                sdk_event_counter = itertools.count()
+                observation_enabled = True
+
+                def observe_dsh_notification(notification: Any) -> None:
+                    nonlocal observation_enabled
+                    if not observation_enabled:
+                        return
+                    try:
+                        observed = format_sdk_notification(notification, sdk_tool_names)
+                        if observed is None:
+                            return
+                        event = getattr(notification, "payload", {}).get("event", {})
+                        sequence = event.get("seq") if isinstance(event, dict) else None
+                        if not isinstance(sequence, (str, int)) or isinstance(sequence, bool):
+                            sequence = next(sdk_event_counter)
+                        session_id_value = getattr(notification, "payload", {}).get("sessionId", "")
+                        fingerprint = hashlib.sha256(
+                            f"{session_id_value}:{sequence}".encode()
+                        ).hexdigest()[:20]
+                        message = observed["message"]
+                        logger.info("DSH activity: %s", message)
+                        report_event(
+                            step_id=str(execution_uuid),
+                            worker_id=worker_id,
+                            event_type=observed["event_type"],
+                            message=message,
+                            event_id=f"{task_id}:{attempt_id}:sdk:{fingerprint}",
+                            payload=observed["payload"],
+                            kind=kind,
+                        )
+                    except WorkerApiError as exc:
+                        if exc.code in {"lease_lost", "step_terminal"}:
+                            observation_enabled = False
+                            logger.warning(
+                                "Stopping DSH event forwarding for %s: %s",
+                                execution_uuid,
+                                exc.code,
+                            )
+                        else:
+                            logger.exception(
+                                "Unable to forward DSH activity for %s", execution_uuid
+                            )
+                    except Exception:
+                        logger.exception(
+                            "Unable to process DSH activity notification for %s", execution_uuid
+                        )
+
                 with _github_credentials(project_id, execution_uuid, dsh_home=dsh_home):
                     final_response = _run_dsh(
                         dsh_home=dsh_home,
@@ -662,6 +725,7 @@ def _execute_workflow_execution(  # noqa: PLR0912, PLR0913, PLR0915
                         max_tokens=max_tokens,
                         reasoning_effort=reasoning_effort,
                         prompt_logger=log_prompt,
+                        notification_handler=observe_dsh_notification,
                     )
                 _write_state(
                     state_file,
