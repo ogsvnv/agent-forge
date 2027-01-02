@@ -689,6 +689,17 @@ class TokenTaskCreationTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertIn(self.executor.slug, str(response.json()))
 
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_chat_api_is_exempt_from_https_redirect(self):
+        # DSH agents talk to the chat API over plain HTTP on loopback;
+        # a 301 to HTTPS would hang on the TLS handshake (nothing
+        # terminates TLS on 127.0.0.1:18000).
+        response = self.client.get(
+            reverse("project-task-list"),
+            HTTP_AUTHORIZATION="Token token-agent-123",
+        )
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+
     def test_create_task_rejects_unknown_token(self):
         response = self.client.post(
             reverse("project-task-list"),
