@@ -7,7 +7,7 @@ from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
-from workflows.models import WorkflowRun, WorkflowStep, WorkflowTask
+from workflows.models import WorkflowRun, WorkflowStep
 
 from projects.models import Project, ProjectTask
 
