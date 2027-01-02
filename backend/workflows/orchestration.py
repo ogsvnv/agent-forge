@@ -150,6 +150,10 @@ def _task_api_lines(agent: AgentProfile, project: Project | None) -> list[str]:
         "Исполнитель должен быть нанят, не в отпуске и входить в команду проекта. "
         "Описание — не длиннее 5000 символов. Успешный ответ — 201 и id созданной "
         "задачи; при ошибке не выдумывай, что задача создана, а укажи это в отчёте.",
+        'Отложенный запуск: добавь опциональное поле "scheduled_at" — время '
+        "старта в формате ISO 8601 с часовым поясом, например "
+        '"2027-01-02T15:00:00+04:00". Задача начнётся только в это время; '
+        "без поля — сразу. Прошлое время отклоняется.",
     ]
 
 
@@ -704,6 +708,12 @@ def _dispatch_step(step_id: str) -> bool:  # noqa: PLR0911, PLR0912
             if step.status != WorkflowStep.Status.QUEUED or step.celery_task_id:
                 return False
             task = step.task
+            if (
+                task is not None
+                and task.scheduled_at is not None
+                and task.scheduled_at > timezone.now()
+            ):
+                return False
             project = step.run.project or (task.project if task is not None else None)
             if project is None and task is None:
                 return False
@@ -839,6 +849,7 @@ def _prepare_pending_task_steps(limit: int) -> None:
     )
     pending_tasks = (
         ProjectTask.objects.filter(
+            Q(scheduled_at__isnull=True) | Q(scheduled_at__lte=timezone.now()),
             status=ProjectTask.Status.PENDING,
             workflow_step__isnull=True,
         )
@@ -888,7 +899,12 @@ def dispatch_ready_project_steps(limit: int = 100) -> int:
     dispatched = 0
     pending_step_ids = list(
         WorkflowStep.objects.filter(
-            Q(run__project__isnull=False) | Q(task__isnull=False),
+            (Q(run__project__isnull=False) | Q(task__isnull=False))
+            & (
+                Q(task__isnull=True)
+                | Q(task__scheduled_at__isnull=True)
+                | Q(task__scheduled_at__lte=timezone.now())
+            ),
             status=WorkflowStep.Status.QUEUED,
             celery_task_id="",
         )

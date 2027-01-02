@@ -7,6 +7,7 @@ from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from workflows.events import record_workflow_event
 from workflows.models import WorkflowEvent, WorkflowStep
 from workflows.orchestration import dispatch_ready_project_steps
@@ -697,3 +698,67 @@ class TokenTaskCreationTests(TestCase):
             HTTP_AUTHORIZATION="Token unknown-token",
         )
         self.assertEqual(response.status_code, HTTPStatus.UNAUTHORIZED)
+
+    def _create_scheduled_task(self, scheduled_at):
+        return self.client.post(
+            reverse("project-task-list"),
+            data={
+                "title": "Отложенная задача",
+                "description": "Запустить позже.",
+                "project_id": str(self.project.pk),
+                "position_id": self.position.pk,
+                "executor_id": self.executor.slug,
+                "scheduled_at": scheduled_at,
+            },
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Token token-agent-123",
+        )
+
+    def test_create_task_with_future_scheduled_at(self):
+        scheduled_at = timezone.now() + timezone.timedelta(hours=2)
+        response = self._create_scheduled_task(scheduled_at.isoformat())
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        task = ProjectTask.objects.get()
+        self.assertEqual(task.scheduled_at, scheduled_at)
+        self.assertEqual(response.json()["task"]["scheduled_at"], scheduled_at.isoformat())
+
+    def test_create_task_rejects_past_scheduled_at(self):
+        response = self._create_scheduled_task(
+            (timezone.now() - timezone.timedelta(minutes=5)).isoformat()
+        )
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(ProjectTask.objects.exists())
+
+    def test_create_task_rejects_naive_scheduled_at(self):
+        response = self._create_scheduled_task("2027-01-02T15:00:00")
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(ProjectTask.objects.exists())
+
+    def test_scheduled_task_not_dispatched_until_due(self):
+        response = self._create_scheduled_task(
+            (timezone.now() + timezone.timedelta(hours=1)).isoformat()
+        )
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        task = ProjectTask.objects.get()
+        step = task.workflow_step
+
+        with patch("workflows.orchestration.enqueue_dsh_execution") as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 0)
+            enqueue.assert_not_called()
+
+        step.refresh_from_db()
+        self.assertEqual(step.status, WorkflowStep.Status.QUEUED)
+        self.assertEqual(step.celery_task_id, "")
+
+        ProjectTask.objects.filter(pk=task.pk).update(
+            scheduled_at=timezone.now() - timezone.timedelta(minutes=1)
+        )
+        with patch(
+            "workflows.orchestration.enqueue_dsh_execution",
+            return_value="dsh-task-scheduled",
+        ) as enqueue:
+            self.assertEqual(dispatch_ready_project_steps(), 1)
+            enqueue.assert_called_once()
+
+        step.refresh_from_db()
+        self.assertEqual(step.celery_task_id, "dsh-task-scheduled")
