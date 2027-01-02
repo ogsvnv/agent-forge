@@ -2,7 +2,15 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
 
-  type AgentOption = { id: string; name: string; role: string; is_hired: boolean };
+  type AgentOption = {
+    id: string;
+    name: string;
+    role: string;
+    is_hired: boolean;
+    is_on_vacation: boolean;
+    position_id: number | null;
+    api_access_enabled: boolean;
+  };
   type CreateProjectResponse = { project?: { id: string }; detail?: string };
 
   let name = $state("");
@@ -15,6 +23,8 @@
   let constraints = $state("");
   let referenceMaterials = $state("");
   let instructions = $state("");
+  let startupMode = $state<"auto" | "manual">("manual");
+  let responsibleEmployeeId = $state("");
   let agents = $state<AgentOption[]>([]);
   let selectedTeamMemberIds = $state<string[]>([]);
   let isLoadingAgents = $state(true);
@@ -23,6 +33,11 @@
   let isSubmitting = $state(false);
 
   const hiredAgents = $derived(agents.filter((agent) => agent.is_hired));
+  const startupAgents = $derived(
+    hiredAgents.filter(
+      (agent) => agent.position_id !== null && agent.api_access_enabled && !agent.is_on_vacation
+    )
+  );
 
   async function loadAgents(): Promise<void> {
     try {
@@ -42,9 +57,16 @@
   }
 
   function toggleAllTeamMembers(): void {
-    selectedTeamMemberIds = selectedTeamMemberIds.length === hiredAgents.length
-      ? []
+    const allSelected = selectedTeamMemberIds.length === hiredAgents.length;
+    selectedTeamMemberIds = allSelected
+      ? (startupMode === "auto" && responsibleEmployeeId ? [responsibleEmployeeId] : [])
       : hiredAgents.map((agent) => agent.id);
+  }
+
+  function changeResponsibleEmployee(): void {
+    if (responsibleEmployeeId && !selectedTeamMemberIds.includes(responsibleEmployeeId)) {
+      selectedTeamMemberIds = [...selectedTeamMemberIds, responsibleEmployeeId];
+    }
   }
 
   function csrfToken(): string {
@@ -83,7 +105,11 @@
           constraints,
           reference_materials: referenceMaterials,
           instructions,
-          team_member_ids: selectedTeamMemberIds
+          startup_mode: startupMode,
+          responsible_employee_id: startupMode === "auto" ? responsibleEmployeeId : undefined,
+          team_member_ids: startupMode === "auto" && responsibleEmployeeId
+            ? [...new Set([...selectedTeamMemberIds, responsibleEmployeeId])]
+            : selectedTeamMemberIds
         })
       });
       const payload = (await response.json().catch(() => null)) as CreateProjectResponse | null;
@@ -94,7 +120,7 @@
         throw new Error(payload?.detail || fallback);
       }
       if (!payload?.project?.id) throw new Error("Сервер не вернул идентификатор проекта.");
-      await goto("/projects/" + payload.project.id);
+      await goto("/tasks?project_id=" + encodeURIComponent(payload.project.id));
     } catch (caught) {
       error = caught instanceof Error ? caught.message : "Ошибка создания проекта.";
     } finally {
@@ -174,6 +200,41 @@
       <textarea bind:value={instructions} rows="4" placeholder="Правила взаимодействия и особые требования к работе команды…"></textarea>
     </label>
 
+    <fieldset class="launch-mode field-wide">
+      <legend>Способ запуска</legend>
+      <div class="mode-options">
+        <label class:selected={startupMode === "auto"}>
+          <input type="radio" name="startup-mode" value="auto" bind:group={startupMode} />
+          <span>
+            <strong>Автозапуск</strong>
+            <small>Агент самостоятельно организует дальнейшую работу.</small>
+          </span>
+        </label>
+        <label class:selected={startupMode === "manual"}>
+          <input type="radio" name="startup-mode" value="manual" bind:group={startupMode} />
+          <span>
+            <strong>Ручной</strong>
+            <small>Первую задачу вы создадите самостоятельно.</small>
+          </span>
+        </label>
+      </div>
+      {#if startupMode === "auto"}
+        <label class="responsible-field">
+          Ответственный за начало работы <span>*</span>
+          <select bind:value={responsibleEmployeeId} required onchange={changeResponsibleEmployee}>
+            <option value="">Выберите сотрудника</option>
+            {#each startupAgents as agent (agent.id)}
+              <option value={agent.id}>{agent.name} — {agent.role}</option>
+            {/each}
+          </select>
+          <small>Доступны сотрудники с назначенной должностью и включённым API-доступом. Выбранный сотрудник автоматически добавляется в команду проекта.</small>
+        </label>
+        {#if startupAgents.length === 0}
+          <small class="team-error">Нет подходящих сотрудников. Назначьте сотруднику должность, включите API-доступ и убедитесь, что он не в отпуске.</small>
+        {/if}
+      {/if}
+    </fieldset>
+
     <fieldset class="team-selection field-wide">
       <legend>Команда проекта</legend>
       <p>Выберите сотрудников, которым можно будет назначать задачи проекта. Состав команды можно изменить позднее.</p>
@@ -195,6 +256,9 @@
                 checked={selectedTeamMemberIds.includes(agent.id)}
                 onchange={(event) => {
                   const checked = (event.currentTarget as HTMLInputElement).checked;
+                  if (!checked && startupMode === "auto" && agent.id === responsibleEmployeeId) {
+                    return;
+                  }
                   selectedTeamMemberIds = checked
                     ? [...selectedTeamMemberIds, agent.id]
                     : selectedTeamMemberIds.filter((id) => id !== agent.id);
@@ -211,14 +275,22 @@
     <div class="workflow-note field-wide">
       <span class="note-icon">◎</span>
       <div>
-        <strong>Гибкая основа для разных видов работы</strong>
-        <p>Проект сохраняется без запуска стандартного GitHub-процесса. Вы сможете создавать задачи, назначать сотрудников и связывать задачи зависимостями.</p>
+        <strong>{startupMode === "auto" ? "Автономный запуск проекта" : "Ручной запуск проекта"}</strong>
+        <p>
+          {startupMode === "auto"
+            ? "После создания выбранный сотрудник получит задачу со всеми параметрами проекта, самостоятельно определит дальнейшие действия и сможет создавать задачи другим сотрудникам."
+            : "Проект будет сохранён без запуска агента. После создания откроется раздел задач этого проекта, где вы сможете вручную назначить первое поручение."}
+        </p>
       </div>
     </div>
     <div class="form-actions field-wide">
       <a class="cancel-link" href="/projects">Отмена</a>
-      <button class="primary-link" type="submit" disabled={isSubmitting || isLoadingAgents || Boolean(agentsLoadError)}>
-        {isSubmitting ? "Создаём…" : "Создать универсальный проект →"}
+      <button
+        class="primary-link"
+        type="submit"
+        disabled={isSubmitting || isLoadingAgents || Boolean(agentsLoadError) || (startupMode === "auto" && (!responsibleEmployeeId || startupAgents.length === 0))}
+      >
+        {isSubmitting ? "Создаём…" : startupMode === "auto" ? "Создать и запустить →" : "Создать проект →"}
       </button>
     </div>
   </form>
@@ -240,6 +312,18 @@
   input:focus, textarea:focus { border-color: #83a88a; box-shadow: 0 0 0 3px #83a88a20; }
   label small { color: #9aa59d; font-size: 9px; font-weight: 400; }
   .field-wide { grid-column: 1 / -1; }
+  .launch-mode { min-width: 0; border: 1px solid #e0e7df; border-radius: 9px; padding: 14px; }
+  .launch-mode legend { padding: 0 6px; color: #68786d; font-size: 11px; font-weight: 700; }
+  .mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .mode-options label { display: flex; align-items: flex-start; gap: 9px; padding: 11px; border: 1px solid #edf1ec; border-radius: 8px; background: #fbfcfa; cursor: pointer; }
+  .mode-options label.selected { border-color: #b8d0ba; background: #f3f8f1; }
+  .mode-options input { width: auto; min-height: auto; margin-top: 2px; accent-color: #477456; }
+  .mode-options span { display: grid; gap: 4px; }
+  .mode-options strong { color: #44564a; font-size: 10px; }
+  .mode-options small { color: #97a198; font-size: 9px; font-weight: 400; line-height: 1.5; }
+  .responsible-field { margin-top: 14px; }
+  .responsible-field select { width: 100%; min-height: 39px; padding: 9px 11px; border: 1px solid #e0e8df; border-radius: 8px; color: #405747; background: #fff; font: inherit; font-size: 11px; font-weight: 400; }
+  .launch-mode > small { display: block; margin-top: 8px; color: #9a7040; font-size: 9px; }
   .team-selection { min-width: 0; border: 1px solid #e0e7df; border-radius: 9px; padding: 14px; }
   .team-selection legend { padding: 0 6px; color: #68786d; font-size: 11px; font-weight: 700; }
   .team-selection > p { margin: 0 0 12px; color: #97a198; font-size: 10px; line-height: 1.5; }
@@ -265,7 +349,7 @@
     .form-panel { padding: 18px; }
     .project-form { grid-template-columns: 1fr; }
     .field-wide { grid-column: auto; }
-    .team-grid { grid-template-columns: 1fr; }
+    .team-grid, .mode-options { grid-template-columns: 1fr; }
     .form-actions { justify-content: space-between; }
   }
 </style>
