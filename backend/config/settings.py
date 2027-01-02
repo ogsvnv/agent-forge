@@ -157,11 +157,14 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT")
-# The private DSH Worker API is only reachable over loopback (published
-# 127.0.0.1:18000) and nginx returns 404 for /api/internal/; it must not
-# be redirected to HTTPS, or the worker's plain-HTTP POSTs fail. Bearer
-# token authentication in workflows.worker_api still applies.
-SECURE_REDIRECT_EXEMPT = [r"^api/internal/"]
+# The private DSH Worker API and the agent chat API are only reachable
+# over loopback (published 127.0.0.1:18000) from the host-network
+# dsh-worker; nginx returns 404 for /api/internal/. They must not be
+# redirected to HTTPS, or their plain-HTTP requests fail: nothing
+# terminates TLS on 127.0.0.1:18000. Browser traffic arrives via nginx
+# with X-Forwarded-Proto: https, so it is unaffected. Bearer token
+# authentication still applies.
+SECURE_REDIRECT_EXEMPT = [r"^api/internal/", r"^api/v1/"]
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES")
 CSRF_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES")
 SESSION_COOKIE_SAMESITE = "Lax"
