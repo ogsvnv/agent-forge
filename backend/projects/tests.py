@@ -190,6 +190,10 @@ class ProjectApiTests(TestCase):
             is_hired=True,
             api_access_enabled=True,
             chat_api_token="startup-agent-token",
+            user=get_user_model().objects.create_user(
+                username="busy-project-coordinator",
+                password="test-pass-123",
+            ),
         )
         active_run = WorkflowRun.objects.create(title="Текущая работа")
         WorkflowStep.objects.create(
