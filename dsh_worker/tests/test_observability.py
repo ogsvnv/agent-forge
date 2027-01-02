@@ -4,6 +4,7 @@ from dsh_worker.observability import format_sdk_notification, redact_sensitive_t
 
 EXPECTED_TURN = 2
 EXPECTED_REDACTIONS = 4
+EXPECTED_WORKER_MESSAGE_LIMIT = 2000
 
 
 def notification(event_type, data, *, session_id="workflow-step-root"):
@@ -81,9 +82,9 @@ def test_assistant_message_redacts_common_tokens():
     result = format_sdk_notification(event)
 
     assert result["event_type"] == "dsh.assistant"
-    assert "Проверяю репозиторий." not in result["message"]
+    assert "Проверяю репозиторий." in result["message"]
     assert "secret-token-value" not in result["message"]
-    assert result["payload"]["content_length"] > 0
+    assert "[скрыто]" in result["message"]
 
 
 def test_activity_events_are_formatted_and_unrelated_notifications_are_ignored():
@@ -163,3 +164,34 @@ def test_unstructured_arguments_are_not_logged_verbatim():
     assert "must-not-be-stored" not in result["message"]
     assert "malformed" not in result["message"]
     assert "аргументы не разобраны" in result["message"]
+
+
+def test_assistant_message_omits_non_text_reasoning_blocks():
+    event = notification(
+        "assistant/message",
+        {
+            "message": {
+                "content": [
+                    {"type": "text", "text": "Проверка завершена."},
+                    {"type": "thinking", "thinking": "private internal reasoning"},
+                ]
+            }
+        },
+    )
+
+    result = format_sdk_notification(event)
+
+    assert result["message"] == "Проверка завершена."
+    assert "private internal reasoning" not in result["message"]
+
+
+def test_assistant_message_is_bounded_for_worker_api():
+    event = notification(
+        "assistant/message",
+        {"message": {"content": [{"type": "text", "text": "A" * 4000}]}},
+    )
+
+    result = format_sdk_notification(event)
+
+    assert len(result["message"]) <= EXPECTED_WORKER_MESSAGE_LIMIT
+    assert result["message"].endswith("… [сообщение сокращено]")

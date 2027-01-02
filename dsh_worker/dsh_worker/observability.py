@@ -32,6 +32,7 @@ CONTENT_FIELDS = {
 }
 MAX_ARGUMENTS_LENGTH = 900
 MAX_ARGUMENT_VALUE_LENGTH = 400
+MAX_ASSISTANT_MESSAGE_LENGTH = 1900
 
 
 def redact_sensitive_text(value: str) -> str:
@@ -164,12 +165,18 @@ def format_sdk_notification(  # noqa: PLR0911, PLR0912, PLR0915
             and isinstance(block.get("text"), str)
             and block["text"].strip()
         ]
-        content_length = sum(len(part) for part in text_parts)
-        if not content_length:
+        assistant_text = redact_sensitive_text("\n".join(text_parts)).strip()
+        if not assistant_text:
             return None
-        context["content_length"] = content_length
-        message = f"DSH сформировал текстовое сообщение ({content_length} символов)."
-        return {"event_type": "dsh.assistant", "message": message, "payload": context}
+        if len(assistant_text) > MAX_ASSISTANT_MESSAGE_LENGTH:
+            assistant_text = (
+                assistant_text[:MAX_ASSISTANT_MESSAGE_LENGTH] + "… [сообщение сокращено]"
+            )
+        return {
+            "event_type": "dsh.assistant",
+            "message": assistant_text,
+            "payload": context,
+        }
 
     activity_messages = {
         "turn/start": "Начат ход модели.",
