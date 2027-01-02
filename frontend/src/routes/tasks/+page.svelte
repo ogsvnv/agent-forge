@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from "$app/state";
   import { onMount } from "svelte";
 
   type TaskStatus = "pending" | "in_progress" | "completed" | "blocked";
@@ -36,6 +37,7 @@
 
   let tasks = $state<ProjectTask[]>([]);
   let currentTime = $state(Date.now());
+  let projectFilterId = $state(page.url.searchParams.get("project_id") ?? "all");
   let positions = $state<PositionOption[]>([]);
   let projects = $state<ProjectOption[]>([]);
   let isLoading = $state(true);
@@ -52,18 +54,31 @@
   let editingTaskId = $state<number | null>(null);
   let title = $state("");
   let description = $state("");
-  let projectId = $state("");
+  let projectId = $state(projectFilterId === "all" ? "" : projectFilterId);
   let positionId = $state("");
   let executorId = $state("");
   let isSaving = $state(false);
   let actionTaskId = $state<number | null>(null);
 
-  const filteredTasks = $derived(
-    filterStatus === "all" ? tasks : tasks.filter((task) => task.status === filterStatus)
+  const projectFilteredTasks = $derived(
+    projectFilterId === "all"
+      ? tasks
+      : tasks.filter((task) => task.project?.id === projectFilterId)
   );
-  const pendingCount = $derived(tasks.filter((task) => task.status === "pending").length);
-  const activeCount = $derived(tasks.filter((task) => task.status === "in_progress").length);
-  const completedCount = $derived(tasks.filter((task) => task.status === "completed").length);
+  const filteredTasks = $derived(
+    filterStatus === "all"
+      ? projectFilteredTasks
+      : projectFilteredTasks.filter((task) => task.status === filterStatus)
+  );
+  const pendingCount = $derived(
+    projectFilteredTasks.filter((task) => task.status === "pending").length
+  );
+  const activeCount = $derived(
+    projectFilteredTasks.filter((task) => task.status === "in_progress").length
+  );
+  const completedCount = $derived(
+    projectFilteredTasks.filter((task) => task.status === "completed").length
+  );
   const availableEmployees = $derived(
     positions.find((position) => String(position.id) === positionId)?.employees ?? []
   );
@@ -269,7 +284,7 @@
     editingTaskId = null;
     title = "";
     description = "";
-    projectId = "";
+    projectId = projectFilterId === "all" ? "" : projectFilterId;
     positionId = "";
     executorId = "";
   }
@@ -279,7 +294,7 @@
     notice = "";
     loadError = "";
     try {
-      await loadTaskOptions("");
+      await loadTaskOptions(projectId);
       taskDialog?.showModal();
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки сотрудников.";
@@ -321,6 +336,15 @@
 
   function changePosition(): void {
     executorId = "";
+  }
+
+  async function changeProjectFilter(): Promise<void> {
+    projectId = projectFilterId === "all" ? "" : projectFilterId;
+    try {
+      await loadTaskOptions(projectId);
+    } catch (error) {
+      loadError = error instanceof Error ? error.message : "Ошибка загрузки данных проекта.";
+    }
   }
 
   async function saveTask(event: SubmitEvent): Promise<void> {
@@ -501,7 +525,7 @@
 <section class="summary-grid" aria-label="Сводка задач">
   <article class="panel summary-card">
     <span>Всего задач</span>
-    <strong>{tasks.length}</strong>
+    <strong>{projectFilteredTasks.length}</strong>
   </article>
   <article class="panel summary-card">
     <span>В плане</span>
@@ -523,29 +547,40 @@
       <h2>Список задач</h2>
       <p>Исполнитель закрепляется за задачей вместе с выбранной должностью.</p>
     </div>
-    <label class="filter-label">
-      <span>Статус</span>
-      <select bind:value={filterStatus} aria-label="Фильтр задач по статусу">
-        <option value="all">Все задачи</option>
-        <option value="pending">В плане</option>
-        <option value="in_progress">В работе</option>
-        <option value="completed">Выполнена</option>
-        <option value="blocked">Заблокирована</option>
-      </select>
-    </label>
+    <div class="task-filters">
+      <label class="filter-label">
+        <span>Проект</span>
+        <select bind:value={projectFilterId} aria-label="Фильтр задач по проекту" onchange={() => void changeProjectFilter()}>
+          <option value="all">Все проекты</option>
+          {#each projects as project (project.id)}
+            <option value={project.id}>{project.name}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="filter-label">
+        <span>Статус</span>
+        <select bind:value={filterStatus} aria-label="Фильтр задач по статусу">
+          <option value="all">Все задачи</option>
+          <option value="pending">В плане</option>
+          <option value="in_progress">В работе</option>
+          <option value="completed">Выполнена</option>
+          <option value="blocked">Заблокирована</option>
+        </select>
+      </label>
+    </div>
   </div>
 
   {#if isLoading}
     <div class="panel state-panel">Загружаем задачи…</div>
-  {:else if tasks.length === 0}
+  {:else if projectFilteredTasks.length === 0}
     <div class="panel empty-state">
       <div class="empty-icon">☷</div>
-      <h3>Задач пока нет</h3>
+      <h3>{projectFilterId === "all" ? "Задач пока нет" : "У проекта пока нет задач"}</h3>
       <p>Создайте задачу, выберите должность и назначьте сотрудника, который будет её выполнять.</p>
       <button class="primary-link" type="button" onclick={openCreateDialog}>Создать задачу</button>
     </div>
   {:else if filteredTasks.length === 0}
-    <div class="panel state-panel">Нет задач с выбранным статусом.</div>
+    <div class="panel state-panel">Нет задач с выбранными фильтрами.</div>
   {:else}
     <div class="panel table-panel">
       <div class="table-scroll">
@@ -793,8 +828,9 @@
   .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 14px; }
   .section-heading h2 { margin: 0 0 5px; color: #34473b; font: 600 16px "Space Grotesk", sans-serif; }
   .section-heading p { margin: 0; color: #89968d; font-size: 11px; }
+  .task-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .filter-label { display: flex; align-items: center; gap: 9px; color: #87948a; font-size: 10px; }
-  .filter-label select { min-height: 35px; padding: 0 28px 0 10px; border: 1px solid #e1e9df; border-radius: 8px; color: #52685a; background: #fff; font: inherit; }
+  .filter-label select { min-height: 35px; max-width: 240px; padding: 0 28px 0 10px; border: 1px solid #e1e9df; border-radius: 8px; color: #52685a; background: #fff; font: inherit; }
   .table-panel { padding: 0; overflow: hidden; }
   .table-scroll { overflow-x: auto; }
   .tasks-table { width: 100%; min-width: 1040px; border-collapse: collapse; text-align: left; }

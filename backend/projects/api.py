@@ -5,13 +5,14 @@ from http import HTTPStatus
 
 from accounts.decorators import api_login_required
 from agents.models import AgentProfile
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods
-from workflows.orchestration import normalize_github_repository_url
+from workflows.models import WorkflowStep, WorkflowTask
+from workflows.orchestration import create_task_workflow, normalize_github_repository_url
 
-from projects.models import Project
+from projects.models import Project, ProjectTask
 
 MAX_SSH_PRIVATE_KEY_LENGTH = 8192
 MAX_GITHUB_TOKEN_LENGTH = 255
@@ -150,7 +151,7 @@ def _read_credential_fields(payload: dict, fields: dict, required: bool) -> str 
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def project_list(request):  # noqa: PLR0911
+def project_list(request):  # noqa: PLR0911, PLR0912
     """List projects or create one."""
     if request.method == "POST":
         payload = _read_json(request)
@@ -189,6 +190,26 @@ def project_list(request):  # noqa: PLR0911
         error = _validate_common_fields(fields)
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        startup_mode = payload.get("startup_mode", "manual")
+        if startup_mode not in ("auto", "manual"):
+            return JsonResponse(
+                {"detail": "startup_mode должен быть auto или manual."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if startup_mode == "auto" and fields["project_type"] != Project.Type.UNIVERSAL:
+            return JsonResponse(
+                {"detail": "Автозапуск доступен только для универсальных проектов."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        responsible_employee_id = payload.get("responsible_employee_id")
+        if startup_mode == "auto" and (
+            not isinstance(responsible_employee_id, str) or not responsible_employee_id.strip()
+        ):
+            return JsonResponse(
+                {"detail": "Выберите сотрудника, ответственного за начало проекта."},
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
         if fields["project_type"] == Project.Type.UNIVERSAL:
             if not fields["goal"]:
                 return JsonResponse(
@@ -208,29 +229,137 @@ def project_list(request):  # noqa: PLR0911
         if error:
             return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
 
-        with transaction.atomic():
-            project = Project.objects.create(
-                name=fields["name"],
-                project_type=fields["project_type"],
-                description=fields["description"],
-                direction=fields["direction"],
-                goal=fields["goal"],
-                expected_result=fields["expected_result"],
-                success_criteria=fields["success_criteria"],
-                initial_context=fields["initial_context"],
-                constraints=fields["constraints"],
-                reference_materials=fields["reference_materials"],
-                instructions=fields["instructions"],
-                repository_url=fields["repository_url"],
-                default_branch=fields["default_branch"] or "main",
-                github_ssh_private_key=fields["github_ssh_private_key"],
-                github_token=fields["github_token"],
+        try:
+            with transaction.atomic():
+                startup_agent = None
+                if startup_mode == "auto":
+                    startup_agent = (
+                        AgentProfile.objects.select_for_update()
+                        .select_related("position")
+                        .filter(
+                            slug=responsible_employee_id.strip(),
+                            is_hired=True,
+                            is_active=True,
+                            is_on_vacation=False,
+                            position__isnull=False,
+                            api_access_enabled=True,
+                            user__isnull=False,
+                            user__is_active=True,
+                        )
+                        .exclude(chat_api_token="")
+                        .first()
+                    )
+                    if startup_agent is None:
+                        return JsonResponse(
+                            {
+                                "detail": (
+                                    "Сотрудник должен быть нанят, не находиться в отпуске, "
+                                    "иметь должность и включённый API-доступ."
+                                )
+                            },
+                            status=HTTPStatus.BAD_REQUEST,
+                        )
+
+                    active_step_statuses = (
+                        WorkflowStep.Status.QUEUED,
+                        WorkflowStep.Status.RUNNING,
+                        WorkflowStep.Status.REVIEW,
+                        WorkflowStep.Status.WAITING,
+                    )
+                    active_task_statuses = (
+                        WorkflowTask.Status.QUEUED,
+                        WorkflowTask.Status.RUNNING,
+                        WorkflowTask.Status.REVIEW,
+                        WorkflowTask.Status.WAITING,
+                    )
+                    if (
+                        WorkflowStep.objects.filter(
+                            agent=startup_agent,
+                            status__in=active_step_statuses,
+                        ).exists()
+                        or WorkflowTask.objects.filter(
+                            agent=startup_agent,
+                            status__in=active_task_statuses,
+                        ).exists()
+                        or ProjectTask.objects.filter(
+                            executor=startup_agent,
+                            status=ProjectTask.Status.PENDING,
+                            workflow_step__isnull=True,
+                        ).exists()
+                    ):
+                        return JsonResponse(
+                            {"detail": "Выбранный сотрудник уже выполняет другую задачу."},
+                            status=HTTPStatus.CONFLICT,
+                        )
+
+                    if all(member.pk != startup_agent.pk for member in team_members):
+                        if len(team_members) >= MAX_TEAM_MEMBERS:
+                            return JsonResponse(
+                                {
+                                    "detail": (
+                                        f"В команду можно добавить не более "
+                                        f"{MAX_TEAM_MEMBERS} сотрудников."
+                                    )
+                                },
+                                status=HTTPStatus.BAD_REQUEST,
+                            )
+                        team_members.append(startup_agent)
+
+                project = Project.objects.create(
+                    name=fields["name"],
+                    project_type=fields["project_type"],
+                    description=fields["description"],
+                    direction=fields["direction"],
+                    goal=fields["goal"],
+                    expected_result=fields["expected_result"],
+                    success_criteria=fields["success_criteria"],
+                    initial_context=fields["initial_context"],
+                    constraints=fields["constraints"],
+                    reference_materials=fields["reference_materials"],
+                    instructions=fields["instructions"],
+                    repository_url=fields["repository_url"],
+                    default_branch=fields["default_branch"] or "main",
+                    github_ssh_private_key=fields["github_ssh_private_key"],
+                    github_token=fields["github_token"],
+                )
+                project.team_members.set(team_members)
+
+                startup_task = None
+                if startup_agent is not None:
+                    startup_task = ProjectTask.objects.create(
+                        project=project,
+                        title=f"Начать работу над проектом: {project.name}"[:160],
+                        description=(
+                            "Ты отвечаешь за начало работы над проектом. Изучи весь переданный "
+                            "контекст: цель, ожидаемый результат, критерии успеха, исходную "
+                            "информацию, ограничения, материалы и инструкции. Самостоятельно "
+                            "определи необходимые действия, сформируй план и создай следующие "
+                            "задачи для подходящих сотрудников команды через API Agent Forge. "
+                            "Формулируй конкретный результат каждой задачи. Не используй "
+                            "фиксированный заранее pipeline: структуру работы определяй "
+                            "самостоятельно в рамках цели и ограничений проекта. Если для "
+                            "продолжения требуется решение человека, зафиксируй блокер и запроси "
+                            "уточнение."
+                        ),
+                        position=startup_agent.position,
+                        executor=startup_agent,
+                    )
+                    create_task_workflow(startup_task)
+                    transaction.on_commit(_schedule_project_dispatch, robust=True)
+        except IntegrityError:
+            return JsonResponse(
+                {"detail": "Выбранный сотрудник уже получил другую активную задачу."},
+                status=HTTPStatus.CONFLICT,
             )
-            project.team_members.set(team_members)
-        return JsonResponse(
-            {"project": _serialize_project(project)},
-            status=HTTPStatus.CREATED,
-        )
+
+        response_payload = {"project": _serialize_project(project)}
+        if startup_task is not None:
+            response_payload["startup_task"] = {
+                "id": startup_task.pk,
+                "title": startup_task.title,
+                "executor_id": startup_agent.slug,
+            }
+        return JsonResponse(response_payload, status=HTTPStatus.CREATED)
 
     projects = Project.objects.prefetch_related("team_members")
     return JsonResponse({"projects": [_serialize_project(project) for project in projects]})

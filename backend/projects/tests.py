@@ -3,13 +3,13 @@
 from http import HTTPStatus
 from unittest.mock import patch
 
-from agents.models import AgentProfile
+from agents.models import AgentPosition, AgentProfile
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
-from workflows.models import WorkflowRun
+from workflows.models import WorkflowRun, WorkflowStep
 
-from projects.models import Project
+from projects.models import Project, ProjectTask
 
 
 class ProjectApiTests(TestCase):
@@ -59,6 +59,7 @@ class ProjectApiTests(TestCase):
                 "reference_materials": "https://example.com/research",
                 "instructions": "Ссылаться на первоисточники.",
                 "team_member_ids": [],
+                "startup_mode": "manual",
             },
             content_type="application/json",
         )
@@ -73,6 +74,153 @@ class ProjectApiTests(TestCase):
         self.assertEqual(payload["project_type_label"], "Универсальный")
         self.assertEqual(project.repository_url, "")
         self.assertFalse(WorkflowRun.objects.filter(project=project).exists())
+        self.assertFalse(ProjectTask.objects.filter(project=project).exists())
+
+    def test_universal_project_autostart_creates_and_dispatches_initial_task(self):
+        position = AgentPosition.objects.create(name="Координатор проекта")
+        employee = AgentProfile.objects.create(
+            slug="project-coordinator",
+            name="Координатор",
+            initials="КР",
+            role=position.name,
+            position=position,
+            is_hired=True,
+            api_access_enabled=True,
+            chat_api_token="startup-agent-token",
+            user=get_user_model().objects.create_user(
+                username="project-coordinator-agent",
+                password="test-pass-123",
+            ),
+            duties="Организует выполнение проектов.",
+            instructions="Сначала изучи все входные данные.",
+        )
+        data = {
+            "project_type": "universal",
+            "startup_mode": "auto",
+            "responsible_employee_id": employee.slug,
+            "team_member_ids": [],
+            "name": "Market research",
+            "direction": "Исследования",
+            "description": "Анализ нового рынка.",
+            "goal": "Оценить рынок онлайн-образования.",
+            "expected_result": "Отчёт с оценкой рынка и рекомендациями.",
+            "success_criteria": "Есть источники и проверяемые расчёты.",
+            "initial_context": "Исследование для нового продукта.",
+            "constraints": "Не использовать неподтверждённые цифры.",
+            "reference_materials": "https://example.com/research",
+            "instructions": "Ссылаться на первоисточники.",
+        }
+
+        with (
+            patch("workflows.tasks.dispatch_project_workflows.delay") as dispatch,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                reverse("projects-list"),
+                data=data,
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, HTTPStatus.CREATED)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        self.assertTrue(project.team_members.filter(pk=employee.pk).exists())
+        task = ProjectTask.objects.get(project=project)
+        self.assertEqual(task.executor, employee)
+        self.assertEqual(task.position, position)
+        self.assertIn("начало работы над проектом", task.description.lower())
+
+        step = task.workflow_step
+        self.assertEqual(step.status, WorkflowStep.Status.QUEUED)
+        for value in (
+            "Оценить рынок онлайн-образования.",
+            "Отчёт с оценкой рынка и рекомендациями.",
+            "Есть источники и проверяемые расчёты.",
+            "Исследование для нового продукта.",
+            "Не использовать неподтверждённые цифры.",
+            "https://example.com/research",
+            "Ссылаться на первоисточники.",
+            "POST ",
+            "/api/v1/tasks/",
+            "Token startup-agent-token",
+        ):
+            self.assertIn(value, step.prompt)
+
+        self.assertIsNone(step.run.project_id)
+        self.assertFalse(WorkflowRun.objects.filter(project=project).exists())
+        self.assertEqual(response.json()["startup_task"]["id"], task.pk)
+        dispatch.assert_called_once_with()
+
+    def test_universal_autostart_requires_an_api_enabled_responsible_employee(self):
+        position = AgentPosition.objects.create(name="Координатор проекта")
+        employee = AgentProfile.objects.create(
+            slug="project-coordinator",
+            name="Координатор",
+            initials="КР",
+            role=position.name,
+            position=position,
+            is_hired=True,
+        )
+
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "project_type": "universal",
+                "startup_mode": "auto",
+                "responsible_employee_id": employee.slug,
+                "name": "Research",
+                "goal": "Изучить рынок.",
+                "expected_result": "Отчёт.",
+                "team_member_ids": [],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.BAD_REQUEST)
+        self.assertFalse(Project.objects.exists())
+        self.assertFalse(ProjectTask.objects.exists())
+
+    def test_universal_autostart_rejects_an_employee_with_an_active_assignment(self):
+        position = AgentPosition.objects.create(name="Координатор проекта")
+        employee = AgentProfile.objects.create(
+            slug="project-coordinator",
+            name="Координатор",
+            initials="КР",
+            role=position.name,
+            position=position,
+            is_hired=True,
+            api_access_enabled=True,
+            chat_api_token="startup-agent-token",
+            user=get_user_model().objects.create_user(
+                username="busy-project-coordinator",
+                password="test-pass-123",
+            ),
+        )
+        active_run = WorkflowRun.objects.create(title="Текущая работа")
+        WorkflowStep.objects.create(
+            run=active_run,
+            agent=employee,
+            key="active",
+            title="Текущая задача",
+            status=WorkflowStep.Status.QUEUED,
+        )
+
+        response = self.client.post(
+            reverse("projects-list"),
+            data={
+                "project_type": "universal",
+                "startup_mode": "auto",
+                "responsible_employee_id": employee.slug,
+                "name": "Research",
+                "goal": "Изучить рынок.",
+                "expected_result": "Отчёт.",
+                "team_member_ids": [],
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
+        self.assertFalse(Project.objects.exists())
+        self.assertFalse(ProjectTask.objects.exists())
 
     def test_universal_project_requires_goal_and_expected_result(self):
         response = self.client.post(
