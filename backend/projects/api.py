@@ -151,7 +151,7 @@ def _read_credential_fields(payload: dict, fields: dict, required: bool) -> str 
 
 @api_login_required
 @require_http_methods(["GET", "POST"])
-def project_list(request):  # noqa: PLR0911
+def project_list(request):  # noqa: PLR0911, PLR0912
     """List projects or create one."""
     if request.method == "POST":
         payload = _read_json(request)
@@ -295,7 +295,12 @@ def project_list(request):  # noqa: PLR0911
                     if all(member.pk != startup_agent.pk for member in team_members):
                         if len(team_members) >= MAX_TEAM_MEMBERS:
                             return JsonResponse(
-                                {"detail": f"В команду можно добавить не более {MAX_TEAM_MEMBERS} сотрудников."},
+                                {
+                                    "detail": (
+                                        f"В команду можно добавить не более "
+                                        f"{MAX_TEAM_MEMBERS} сотрудников."
+                                    )
+                                },
                                 status=HTTPStatus.BAD_REQUEST,
                             )
                         team_members.append(startup_agent)
