@@ -282,6 +282,11 @@ def project_list(request):  # noqa: PLR0911
                             agent=startup_agent,
                             status__in=active_task_statuses,
                         ).exists()
+                        or ProjectTask.objects.filter(
+                            executor=startup_agent,
+                            status=ProjectTask.Status.PENDING,
+                            workflow_step__isnull=True,
+                        ).exists()
                     ):
                         return JsonResponse(
                             {"detail": "Выбранный сотрудник уже выполняет другую задачу."},
