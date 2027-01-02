@@ -87,6 +87,10 @@ class ProjectApiTests(TestCase):
             is_hired=True,
             api_access_enabled=True,
             chat_api_token="startup-agent-token",
+            user=get_user_model().objects.create_user(
+                username="project-coordinator-agent",
+                password="test-pass-123",
+            ),
             duties="Организует выполнение проектов.",
             instructions="Сначала изучи все входные данные.",
         )
