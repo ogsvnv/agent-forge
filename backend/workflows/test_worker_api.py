@@ -149,6 +149,37 @@ class DshWorkerApiTests(TestCase):
         self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
         self.assertEqual(WorkflowEvent.objects.count(), 0)
 
+    def test_worker_api_accepts_sdk_tool_events_without_changing_step_status(self):
+        self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.started",
+                "event_id": "event-started-sdk-trace",
+            },
+        )
+
+        response = self.post(
+            self.event_url,
+            {
+                "schema_version": "1.0",
+                "worker_id": self.worker_id,
+                "event_type": "dsh.tool_call",
+                "message": 'Инструмент: bash({"command":"git status"})',
+                "event_id": "event-sdk-tool-call",
+                "payload": {"tool_name": "bash", "arguments": '{"command":"git status"}'},
+            },
+        )
+
+        self.assertEqual(response.status_code, HTTPStatus.OK)
+        self.step.refresh_from_db()
+        event = WorkflowEvent.objects.get(external_id="event-sdk-tool-call")
+        self.assertEqual(event.source, WorkflowEvent.Source.DSH)
+        self.assertEqual(event.event_type, "dsh.tool_call")
+        self.assertEqual(self.step.status, WorkflowStep.Status.RUNNING)
+        self.assertEqual(self.step.last_message, event.message)
+
     def test_duplicate_events_are_idempotent(self):
         payload = {
             "schema_version": "1.0",

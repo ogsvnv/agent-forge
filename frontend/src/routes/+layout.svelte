@@ -2,8 +2,10 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
+  import type { Snippet } from "svelte";
   import "../app.css";
-  import type { LayoutProps } from "./$types";
+
+  type LayoutProps = { children: Snippet };
 
   type User = {
     id: number;

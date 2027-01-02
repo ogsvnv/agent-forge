@@ -5,6 +5,13 @@
   type EmployeeOption = { id: string; name: string; role: string; is_on_vacation: boolean };
   type PositionOption = { id: number; name: string; employees: EmployeeOption[] };
   type ProjectOption = { id: string; name: string };
+  type WorkflowEvent = {
+    id: string;
+    source: string;
+    event_type: string;
+    message: string;
+    created_at: string;
+  };
   type ProjectTask = {
     id: number;
     title: string;
@@ -21,6 +28,7 @@
       result: string;
       started_at: string | null;
       finished_at: string | null;
+      events?: WorkflowEvent[];
     } | null;
     created_at: string;
     updated_at: string;
@@ -40,6 +48,7 @@
   let detailLoading = $state(false);
   let detailError = $state("");
   let detailRequestId = 0;
+  let detailRefreshInFlight = false;
   let editingTaskId = $state<number | null>(null);
   let title = $state("");
   let description = $state("");
@@ -157,17 +166,69 @@
         throw new Error(tasksPayload.detail || "Не удалось загрузить задачи.");
       }
       tasks = tasksPayload.tasks ?? [];
-      if (selectedTask) {
-        const refreshedTask = tasks.find((task) => task.id === selectedTask?.id);
-        if (refreshedTask) {
-          selectedTask = refreshedTask;
-        }
-      }
       loadError = "";
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Ошибка загрузки задач.";
     } finally {
       isLoading = false;
+    }
+  }
+
+  function formatEventTime(value: string): string {
+    return new Date(value).toLocaleTimeString("ru-RU", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+  }
+
+  function workflowEventLabel(eventType: string): string {
+    const labels: Record<string, string> = {
+      "dsh.started": "Сессия запущена",
+      "dsh.tool_call": "Вызов инструмента",
+      "dsh.tool_result": "Результат инструмента",
+      "dsh.assistant": "Сообщение DSH",
+      "dsh.activity": "Ход выполнения",
+      "dsh.completed": "Сессия завершена",
+      "dsh.failed": "Ошибка DSH"
+    };
+    return labels[eventType] ?? eventType;
+  }
+
+  async function refreshSelectedTask(): Promise<void> {
+    const taskId = selectedTask?.id;
+    if (
+      taskId === undefined ||
+      !detailDialog?.open ||
+      detailLoading ||
+      detailRefreshInFlight
+    ) {
+      return;
+    }
+
+    detailRefreshInFlight = true;
+    const requestId = detailRequestId;
+    try {
+      const response = await fetch("/api/v1/tasks/" + taskId + "/", {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        task?: ProjectTask;
+        detail?: string;
+      } | null;
+      if (!response.ok || !payload?.task) {
+        throw new Error(payload?.detail || "Не удалось обновить выполнение задачи.");
+      }
+      if (requestId === detailRequestId && selectedTask?.id === taskId) {
+        selectedTask = payload.task;
+      }
+    } catch (error) {
+      if (selectedTask?.id === taskId) {
+        detailError = error instanceof Error ? error.message : "Ошибка обновления задачи.";
+      }
+    } finally {
+      detailRefreshInFlight = false;
     }
   }
 
@@ -366,14 +427,48 @@
   }
 
   onMount(() => {
+    let socket: WebSocket | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+
+    function connectOfficeUpdates(): void {
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(protocol + "://" + window.location.host + "/ws/office/");
+      socket.onmessage = (message) => {
+        try {
+          const update = JSON.parse(message.data) as { type?: string };
+          if (update.type === "office.changed") {
+            void refreshSelectedTask();
+          }
+        } catch {
+          // Ignore malformed office notifications; periodic refresh remains available.
+        }
+      };
+      socket.onclose = () => {
+        if (!stopped) {
+          reconnectTimer = window.setTimeout(connectOfficeUpdates, 3000);
+        }
+      };
+      socket.onerror = () => socket?.close();
+    }
+
     void loadData();
-    const refreshTimer = window.setInterval(() => void loadData(), 15000);
+    connectOfficeUpdates();
+    const refreshTimer = window.setInterval(() => {
+      void loadData();
+      void refreshSelectedTask();
+    }, 15000);
     const durationTimer = window.setInterval(() => {
       if (tasks.some((task) => task.workflow_step?.started_at && !task.workflow_step.finished_at)) {
         currentTime = Date.now();
       }
     }, 1000);
     return () => {
+      stopped = true;
+      if (reconnectTimer) {
+        window.clearTimeout(reconnectTimer);
+      }
+      socket?.close();
       window.clearInterval(refreshTimer);
       window.clearInterval(durationTimer);
     };
@@ -579,6 +674,31 @@
                 <p class="detail-copy">{selectedTask.workflow_step.last_message}</p>
               </div>
             {/if}
+            <div class="detail-section">
+              <h4>Ход выполнения DSH</h4>
+              {#if selectedTask.workflow_step.events?.length}
+                <div class="execution-timeline" aria-live="polite">
+                  {#each selectedTask.workflow_step.events as event (event.id)}
+                    <article
+                      class={{
+                        "execution-event": true,
+                        "tool-call": event.event_type === "dsh.tool_call",
+                        "tool-result": event.event_type === "dsh.tool_result",
+                        "event-error": event.event_type === "dsh.failed"
+                      }}
+                    >
+                      <div class="execution-event-heading">
+                        <strong>{workflowEventLabel(event.event_type)}</strong>
+                        <time datetime={event.created_at}>{formatEventTime(event.created_at)}</time>
+                      </div>
+                      <p>{event.message}</p>
+                    </article>
+                  {/each}
+                </div>
+              {:else}
+                <p class="detail-state">События появятся, когда DSH начнёт выполнять задачу.</p>
+              {/if}
+            </div>
             {#if selectedTask.workflow_step.result}
               <div class="detail-section">
                 <h4>Результат</h4>
@@ -718,6 +838,15 @@
   .detail-section h4 { margin: 0; color: #627568; font-size: 10px; font-weight: 700; }
   .detail-copy { margin: 0; color: #66766b; font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
   .task-result { max-height: 320px; overflow: auto; margin: 0; padding: 12px; border-radius: 8px; color: #52685a; background: #f5f8f4; font: 10px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .execution-timeline { display: grid; gap: 7px; max-height: 310px; overflow-y: auto; padding-right: 3px; }
+  .execution-event { padding: 9px 11px; border: 1px solid #e8eee7; border-radius: 8px; background: #fbfdfb; }
+  .execution-event.tool-call { border-color: #dce8dc; background: #f7faf6; }
+  .execution-event.tool-result { background: #fff; }
+  .execution-event.event-error { border-color: #f0d8d2; background: #fff8f6; }
+  .execution-event-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .execution-event-heading strong { color: #58705d; font-size: 9px; }
+  .execution-event-heading time { flex: 0 0 auto; color: #9aa69c; font-size: 9px; }
+  .execution-event p { margin: 6px 0 0; color: #596b5e; font: 10px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
   .detail-state { margin: 0; padding: 16px 0; color: #87948a; font-size: 11px; }
   .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 3px; }
   .dialog-heading h2 { margin: 5px 0; color: #344b3c; font: 600 19px "Space Grotesk", sans-serif; }
