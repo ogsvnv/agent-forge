@@ -12,7 +12,10 @@ from django.core.paginator import EmptyPage, Paginator
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_GET, require_http_methods
+from workflows.models import WorkflowStep
 
 from projects.models import Project, ProjectTask
 
@@ -30,6 +33,7 @@ EDITABLE_FIELDS = {
     "position_id",
     "executor_id",
     "status",
+    "scheduled_at",
 }
 
 
@@ -103,6 +107,7 @@ def _serialize_task(task: ProjectTask, *, include_events: bool = False) -> dict:
         },
         "status": task.status,
         "status_label": task.get_status_display(),
+        "scheduled_at": task.scheduled_at.isoformat() if task.scheduled_at else None,
         "workflow_step": workflow_step_data,
         "created_at": task.created_at.isoformat(),
         "updated_at": task.updated_at.isoformat(),
@@ -161,6 +166,24 @@ def _resolve_project(project_value):
     if project is None:
         return None, "Проект не найден."
     return project, None
+
+
+def _parse_scheduled_at(value):
+    """Parse an optional ISO 8601 scheduled start time (timezone-aware, future).
+
+    Returns ``(datetime_or_None, error_or_None)``. ``None`` and ``""`` clear
+    the schedule (immediate execution).
+    """
+    if value in (None, ""):
+        return None, None
+    if not isinstance(value, str):
+        return None, "Время запуска должно быть строкой в формате ISO 8601 с часовым поясом."
+    parsed = parse_datetime(value)
+    if parsed is None or timezone.is_naive(parsed):
+        return None, "Время запуска должно быть строкой в формате ISO 8601 с часовым поясом."
+    if parsed <= timezone.now():
+        return None, "Время запуска должно быть в будущем."
+    return parsed, None
 
 
 def _parse_positive_int(value, field_name, *, default, maximum=None):
@@ -319,6 +342,9 @@ def task_list(request):  # noqa: PLR0911
             },
             status=HTTPStatus.BAD_REQUEST,
         )
+    scheduled_at, error = _parse_scheduled_at(payload.get("scheduled_at"))
+    if error:
+        return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
 
     try:
         with transaction.atomic():
@@ -339,6 +365,7 @@ def task_list(request):  # noqa: PLR0911
                 project=project,
                 position=position,
                 executor=executor,
+                scheduled_at=scheduled_at,
             )
             from workflows.orchestration import create_task_workflow  # noqa: PLC0415
 
@@ -361,7 +388,7 @@ def task_list(request):  # noqa: PLR0911
 @api_login_required
 @transaction.atomic
 @require_http_methods(["GET", "PATCH", "DELETE"])
-def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
+def task_detail(request, task_id):  # noqa: PLR0911, PLR0912, PLR0915
     """Update or delete a company-wide project task."""
     task = get_object_or_404(
         ProjectTask.objects.select_related("project", "position", "executor", "workflow_step"),
@@ -392,6 +419,20 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
             {"detail": "Переданы неизвестные поля задачи."},
             status=HTTPStatus.BAD_REQUEST,
         )
+    if (
+        set(payload) == {"scheduled_at"}
+        and workflow_step is not None
+        and workflow_step.status == WorkflowStep.Status.QUEUED
+    ):
+        scheduled_at, error = _parse_scheduled_at(payload["scheduled_at"])
+        if error:
+            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        task.scheduled_at = scheduled_at
+        task.save(update_fields=("scheduled_at", "updated_at"))
+        task = ProjectTask.objects.select_related(
+            "project", "position", "executor", "workflow_step"
+        ).get(pk=task.pk)
+        return JsonResponse({"task": _serialize_task(task)})
     if workflow_step and workflow_step.status in ACTIVE_WORKFLOW_STEP_STATUSES:
         return JsonResponse(
             {"detail": "Задача уже передана DSH; её нельзя изменять до завершения выполнения."},
@@ -445,6 +486,12 @@ def task_detail(request, task_id):  # noqa: PLR0911, PLR0912
                 status=HTTPStatus.BAD_REQUEST,
             )
         updates["status"] = status
+
+    if "scheduled_at" in payload:
+        scheduled_at, error = _parse_scheduled_at(payload["scheduled_at"])
+        if error:
+            return JsonResponse({"detail": error}, status=HTTPStatus.BAD_REQUEST)
+        updates["scheduled_at"] = scheduled_at
 
     assignment_fields = {"position_id", "executor_id"}
     if assignment_fields.intersection(payload) and not assignment_fields.issubset(payload):

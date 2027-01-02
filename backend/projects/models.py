@@ -101,6 +101,9 @@ class ProjectTask(models.Model):
         choices=Status.choices,
         default=Status.PENDING,
     )
+    # Deferred execution: the linked workflow step is dispatched only at or
+    # after this time. Null means the task runs as soon as it is ready.
+    scheduled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

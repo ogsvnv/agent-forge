@@ -530,6 +530,10 @@ API_OPERATIONS = (
         "Задачи",
         request_schema=GENERIC_RESPONSE,
         success_status="201",
+        description=(
+            "Опциональное поле scheduled_at — время отложенного запуска "
+            "в формате ISO 8601 с часовым поясом; без него задача запускается сразу."
+        ),
     ),
     _operation(
         "get",
