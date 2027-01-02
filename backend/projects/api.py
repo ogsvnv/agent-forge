@@ -1,7 +1,6 @@
 """Project list, creation, and detail API."""
 
 import json
-import logging
 from http import HTTPStatus
 
 from accounts.decorators import api_login_required
@@ -14,8 +13,6 @@ from workflows.models import WorkflowStep, WorkflowTask
 from workflows.orchestration import create_task_workflow, normalize_github_repository_url
 
 from projects.models import Project, ProjectTask
-
-logger = logging.getLogger(__name__)
 
 MAX_SSH_PRIVATE_KEY_LENGTH = 8192
 MAX_GITHUB_TOKEN_LENGTH = 255
@@ -246,6 +243,8 @@ def project_list(request):  # noqa: PLR0911
                             is_on_vacation=False,
                             position__isnull=False,
                             api_access_enabled=True,
+                            user__isnull=False,
+                            user__is_active=True,
                         )
                         .exclude(chat_api_token="")
                         .first()
